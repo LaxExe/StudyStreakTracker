@@ -140,16 +140,16 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="py-5 space-y-4 animate-fadeIn">
+    <div className="py-4 sm:py-5 space-y-3.5 sm:space-y-4 animate-fadeIn">
       {/* Weight-Shaded Streak Strip */}
       <StreakBanner stats={stats} activeCategory={activeCategory} />
 
-      {/* Compact Filter Bar */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Responsive Single-Row Filter Bar (scrolls smoothly on iPhone, wraps cleanly on iPad/Desktop) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none sm:flex-wrap pb-0.5">
         <button
           type="button"
           onClick={() => setActiveCategoryId("all")}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer ${
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer shrink-0 ${
             activeCategoryId === "all"
               ? "bg-[#171717] text-white border-[#171717]"
               : "bg-white text-[#525252] hover:text-[#171717] border-[#d8dee4]"
@@ -167,7 +167,7 @@ export default function DashboardPage() {
               key={cat.id}
               type="button"
               onClick={() => setActiveCategoryId(cat.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer shrink-0 ${
                 isActive
                   ? "bg-[#171717] text-white border-[#171717]"
                   : "bg-white text-[#525252] hover:text-[#171717] border-[#d8dee4]"
@@ -186,15 +186,15 @@ export default function DashboardPage() {
         <Link
           href="/trackers"
           title="Manage trackers"
-          className="inline-flex items-center justify-center w-7 h-7 text-[#525252] hover:text-[#171717] bg-[#f6f8fa] hover:bg-white border border-[#d8dee4] rounded-[4px] transition-all active:scale-95"
+          className="inline-flex items-center justify-center w-8 h-8 sm:w-7 sm:h-7 text-[#525252] hover:text-[#171717] bg-[#f6f8fa] hover:bg-white border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
         </Link>
       </div>
 
-      {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        <div className="lg:col-span-5 space-y-4">
+      {/* Main Responsive 2-Column Workspace (1 col on iPhone, 2 cols on iPad & Desktop) */}
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+        <div className="md:col-span-5 space-y-4">
           <DailyHighlightsCard
             categories={categories}
             todayLogs={todayLogs}
@@ -214,7 +214,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="md:col-span-7">
           {loadingData ? (
             <div className="bg-white border border-[#d8dee4] rounded-[6px] h-64 flex items-center justify-center text-xs font-mono text-[#a8a8a8]">
               ...

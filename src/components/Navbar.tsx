@@ -18,7 +18,7 @@ export default function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-40 bg-[#fafafa]/90 backdrop-blur-md border-b border-[#d8dee4] pt-safe">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-13 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 h-13 flex items-center justify-between gap-4">
           {/* Brand */}
           <Link
             href={user ? "/dashboard" : "/"}

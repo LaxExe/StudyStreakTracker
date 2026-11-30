@@ -2,7 +2,13 @@
 
 import React, { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { ActivityLog, Category, getRampForColor } from "@/types/tracker";
+import {
+  ActivityLog,
+  Category,
+  getColorForScore,
+  getTenStepRamp,
+  isDarkScore,
+} from "@/types/tracker";
 import {
   buildMonthGrid,
   buildYearWeeks,
@@ -29,13 +35,8 @@ export default function MonthlyContributionWall({
   const [cursorYear, setCursorYear] = useState(now.getFullYear());
   const [cursorMonth, setCursorMonth] = useState(now.getMonth());
 
-  const ramp = useMemo(
-    () =>
-      activeCategory
-        ? getRampForColor(activeCategory.color)
-        : getRampForColor("#2da44e"),
-    [activeCategory]
-  );
+  const baseColor = activeCategory?.color || "#2da44e";
+  const tenStepRamp = useMemo(() => getTenStepRamp(baseColor), [baseColor]);
 
   const monthData = useMemo(
     () => buildMonthGrid(logs, cursorYear, cursorMonth),
@@ -78,7 +79,7 @@ export default function MonthlyContributionWall({
   return (
     <section className="bg-white border border-[#d8dee4] rounded-[6px] shadow-2xs overflow-hidden">
       {/* Header */}
-      <div className="px-4 py-3 border-b border-[#ebebeb] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3.5 sm:px-4 py-2.5 sm:py-3 border-b border-[#ebebeb] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {viewMode === "month" ? (
             <>
@@ -87,7 +88,7 @@ export default function MonthlyContributionWall({
                   type="button"
                   onClick={goPrevMonth}
                   aria-label="Previous month"
-                  className="p-1 text-[#525252] hover:text-[#171717] hover:bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-colors active:scale-95 cursor-pointer"
+                  className="p-1.5 sm:p-1 text-[#525252] hover:text-[#171717] hover:bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-colors active:scale-95 cursor-pointer"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
@@ -96,7 +97,7 @@ export default function MonthlyContributionWall({
                   onClick={goNextMonth}
                   disabled={isCurrentMonth}
                   aria-label="Next month"
-                  className="p-1 text-[#525252] hover:text-[#171717] hover:bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-colors active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                  className="p-1.5 sm:p-1 text-[#525252] hover:text-[#171717] hover:bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-colors active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
                 </button>
@@ -151,31 +152,33 @@ export default function MonthlyContributionWall({
       </div>
 
       {/* Body */}
-      <div className="p-4">
+      <div className="p-3 sm:p-4">
         {viewMode === "month" ? (
           <div className="space-y-1.5">
             {/* Weekday headers */}
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {WEEKDAYS.map((day) => (
                 <div
                   key={day}
                   className="text-center text-[10px] font-mono text-[#737373] pb-1"
                 >
-                  {day}
+                  <span className="sm:hidden">{day[0]}</span>
+                  <span className="hidden sm:inline">{day}</span>
                 </div>
               ))}
             </div>
 
             {/* Monthly calendar grid */}
-            <div className="grid grid-cols-7 gap-1.5">
+            <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
               {monthData.cells.map((cell) => {
                 const isSelected = selectedDate === cell.date;
+                const hasLogs = cell.inCurrentMonth && cell.count > 0;
                 const bg = !cell.inCurrentMonth
                   ? "transparent"
                   : cell.isFuture
                   ? "#fafafa"
-                  : ramp[cell.level];
-                const isDarkFill = cell.inCurrentMonth && cell.level >= 3;
+                  : getColorForScore(cell.avgWeight, baseColor);
+                const isDarkFill = hasLogs && isDarkScore(cell.avgWeight);
 
                 return (
                   <button
@@ -183,8 +186,15 @@ export default function MonthlyContributionWall({
                     type="button"
                     disabled={!cell.inCurrentMonth || cell.isFuture}
                     onClick={() => onSelectDate(cell.date)}
+                    title={
+                      hasLogs
+                        ? `${cell.date} · avg ${cell.avgWeight}/10 (${Math.round(
+                            cell.avgWeight * 10
+                          )}%)`
+                        : cell.date
+                    }
                     style={{ backgroundColor: bg }}
-                    className={`relative h-12 sm:h-14 rounded-[4px] p-1.5 flex flex-col items-start justify-between text-left transition-all active:scale-95 ${
+                    className={`relative h-11 sm:h-14 lg:h-16 rounded-[4px] p-1 sm:p-1.5 flex flex-col items-start justify-between text-left transition-all active:scale-95 ${
                       !cell.inCurrentMonth
                         ? "opacity-25 cursor-default border border-transparent"
                         : cell.isFuture
@@ -197,7 +207,7 @@ export default function MonthlyContributionWall({
                     }`}
                   >
                     <span
-                      className={`text-[11px] font-mono leading-none ${
+                      className={`text-[10px] sm:text-[11px] font-mono leading-none ${
                         isDarkFill
                           ? "text-white font-semibold"
                           : cell.isToday
@@ -208,13 +218,13 @@ export default function MonthlyContributionWall({
                       {cell.dayOfMonth}
                     </span>
 
-                    {cell.inCurrentMonth && cell.count > 0 && (
+                    {hasLogs && (
                       <span
-                        className={`text-[10px] font-mono leading-none self-end ${
+                        className={`text-[9px] sm:text-[10px] font-mono leading-none self-end ${
                           isDarkFill ? "text-white/90" : "text-[#171717]/80"
                         }`}
                       >
-                        {cell.count}
+                        {cell.avgWeight}
                       </span>
                     )}
                   </button>
@@ -277,15 +287,16 @@ export default function MonthlyContributionWall({
                         height={11}
                         rx={2}
                         ry={2}
-                        fill={ramp[day.level]}
+                        fill={getColorForScore(day.avgWeight, baseColor)}
                         stroke={isSelected ? "#171717" : "rgba(27,31,35,0.06)"}
                         strokeWidth={isSelected ? 1.5 : 1}
                         className="cursor-pointer hover:opacity-80"
                         onClick={() => onSelectDate(day.date)}
                       >
                         <title>
-                          {day.date}: {day.count}{" "}
-                          {day.count === 1 ? "highlight" : "highlights"}
+                          {day.count > 0
+                            ? `${day.date}: avg ${day.avgWeight}/10 (${day.count})`
+                            : day.date}
                         </title>
                       </rect>
                     );
@@ -296,19 +307,20 @@ export default function MonthlyContributionWall({
           )
         )}
 
-        {/* Legend */}
-        <div className="mt-3 pt-2.5 border-t border-[#ebebeb]/70 flex items-center justify-end text-[10px] font-mono text-[#a8a8a8]">
-          <div className="flex items-center gap-1.5">
-            <span>Less</span>
-            {ramp.map((color, idx) => (
+        {/* 10-Step Legend (10% .. 100%) */}
+        <div className="mt-3 pt-2.5 border-t border-[#ebebeb]/70 flex items-center justify-end gap-1.5 text-[10px] font-mono text-[#a8a8a8]">
+          <span>10%</span>
+          <div className="flex items-center gap-[3px]">
+            {tenStepRamp.map((color, idx) => (
               <span
                 key={idx}
+                title={`${(idx + 1) * 10}%`}
                 className="w-[10px] h-[10px] rounded-[2px] gh-cell inline-block"
                 style={{ backgroundColor: color }}
               />
             ))}
-            <span>More</span>
           </div>
+          <span>100%</span>
         </div>
       </div>
     </section>

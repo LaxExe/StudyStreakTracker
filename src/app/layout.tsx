@@ -27,7 +27,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-[#fafafa] text-[#171717] antialiased selection:bg-[#dafbe1] selection:text-[#171717]">
         <AuthProvider>
           <Navbar />
-          <main className="flex-1 flex flex-col max-w-5xl w-full mx-auto px-4 sm:px-6 pb-20 sm:pb-10">
+          <main className="flex-1 flex flex-col max-w-6xl w-full mx-auto px-3.5 sm:px-6 pb-24 sm:pb-10">
             {children}
           </main>
           <Footer />

@@ -23,59 +23,134 @@ export interface ActivityLog {
 export interface AccentOption {
   name: string;
   hex: string;
-  ramp: [string, string, string, string, string];
+  lightHex: string; // 10% tint
+  darkHex: string;  // 100% deep shade
 }
 
 export const ACCENT_PALETTE: AccentOption[] = [
   {
     name: "GitHub Green",
     hex: "#2da44e",
-    ramp: ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"],
+    lightHex: "#e6f9eb",
+    darkHex: "#14532d",
   },
   {
     name: "Electric Blue",
     hex: "#0969da",
-    ramp: ["#ebedf0", "#b6e3ff", "#54aeff", "#0969da", "#0550ae"],
+    lightHex: "#e3f2ff",
+    darkHex: "#0a3069",
   },
   {
     name: "Amber",
     hex: "#d97706",
-    ramp: ["#ebedf0", "#fde68a", "#fbbf24", "#d97706", "#92400e"],
+    lightHex: "#fef3c7",
+    darkHex: "#78350f",
   },
   {
     name: "Purple",
     hex: "#8250df",
-    ramp: ["#ebedf0", "#d8b9ff", "#a475f9", "#8250df", "#512a97"],
+    lightHex: "#f3e8ff",
+    darkHex: "#3b0764",
   },
   {
     name: "Emerald",
     hex: "#10b981",
-    ramp: ["#ebedf0", "#a7f3d0", "#34d399", "#10b981", "#047857"],
+    lightHex: "#d1fae5",
+    darkHex: "#064e3b",
   },
   {
     name: "Crimson",
     hex: "#cf222e",
-    ramp: ["#ebedf0", "#ffcecb", "#ff8182", "#cf222e", "#82071e"],
+    lightHex: "#ffe4e6",
+    darkHex: "#7f1d1d",
   },
   {
     name: "Cyan",
     hex: "#0891b2",
-    ramp: ["#ebedf0", "#a5f3fc", "#22d3ee", "#0891b2", "#155e75"],
+    lightHex: "#cffafe",
+    darkHex: "#164e63",
   },
   {
     name: "Ink",
     hex: "#171717",
-    ramp: ["#ebedf0", "#d4d4d4", "#a3a3a3", "#525252", "#171717"],
+    lightHex: "#e5e5e5",
+    darkHex: "#0a0a0a",
   },
 ];
 
-export function getRampForColor(
-  hex: string
-): [string, string, string, string, string] {
-  const found = ACCENT_PALETTE.find(
-    (c) => c.hex.toLowerCase() === hex.toLowerCase()
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const num = Number.parseInt(full, 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+/**
+ * Returns a distinct, smoothly interpolated shade for any score from 0 to 10:
+ * - 0        => empty neutral (#ebedf0)
+ * - 1 (10%)  => lightest tint
+ * - ...every single integer 1..10 and decimal average produces a unique shade...
+ * - 10 (100%)=> deepest shade
+ */
+export function getColorForScore(
+  score: number,
+  colorHex = "#2da44e"
+): string {
+  if (!Number.isFinite(score) || score <= 0) return "#ebedf0";
+
+  const clamped = Math.max(0.5, Math.min(10, score));
+  const option =
+    ACCENT_PALETTE.find(
+      (c) => c.hex.toLowerCase() === colorHex.toLowerCase()
+    ) || ACCENT_PALETTE[0];
+
+  // Map score 1..10 linearly to t in 0..1 (10% -> 0, 55% -> 0.5, 100% -> 1.0)
+  // Two-stop interpolation: lightHex -> hex (1..5.5) -> darkHex (5.5..10)
+  const t = (clamped - 1) / 9;
+  const [r1, g1, b1] = hexToRgb(option.lightHex);
+  const [rm, gm, bm] = hexToRgb(option.hex);
+  const [r2, g2, b2] = hexToRgb(option.darkHex);
+
+  if (t <= 0.5) {
+    const u = t * 2;
+    return rgbToHex(
+      r1 + (rm - r1) * u,
+      g1 + (gm - g1) * u,
+      b1 + (bm - b1) * u
+    );
+  }
+  const u = (t - 0.5) * 2;
+  return rgbToHex(
+    rm + (r2 - rm) * u,
+    gm + (g2 - gm) * u,
+    bm + (b2 - bm) * u
   );
-  return found ? found.ramp : ACCENT_PALETTE[0].ramp;
+}
+
+/** Returns true when white text has better contrast on top of getColorForScore(score). */
+export function isDarkScore(score: number): boolean {
+  return score >= 5.5;
+}
+
+/** Returns the 10-step legend swatches for scores 1..10 (10%..100%). */
+export function getTenStepRamp(colorHex = "#2da44e"): string[] {
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) =>
+    getColorForScore(n, colorHex)
+  );
 }
 
 export const DEFAULT_CATEGORIES: Omit<Category, "id" | "createdAt">[] = [
