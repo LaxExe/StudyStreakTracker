@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { LayoutGrid, Tags, LogOut } from "lucide-react";
+import LeafLogLogo from "@/components/LeafLogLogo";
 
 const navTabs = [
   { id: "dashboard", label: "Overview", href: "/dashboard", icon: LayoutGrid },
@@ -24,17 +25,9 @@ export default function Navbar() {
             href={user ? "/dashboard" : "/"}
             className="flex items-center gap-2 select-none group"
           >
-            <span
-              className="grid grid-cols-2 gap-[2px] p-[2px] border border-[#d8dee4] rounded-[4px] bg-white"
-              aria-hidden="true"
-            >
-              <span className="w-2 h-2 rounded-[1px] bg-[#9be9a8]" />
-              <span className="w-2 h-2 rounded-[1px] bg-[#40c463]" />
-              <span className="w-2 h-2 rounded-[1px] bg-[#30a14e]" />
-              <span className="w-2 h-2 rounded-[1px] bg-[#216e39]" />
-            </span>
+            <LeafLogLogo size={26} />
             <span className="font-semibold text-sm sm:text-base tracking-tight text-[#171717] lowercase group-hover:opacity-80 transition-opacity">
-              studystreak
+              leaflog
             </span>
           </Link>
 
