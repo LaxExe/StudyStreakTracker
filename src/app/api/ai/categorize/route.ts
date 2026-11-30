@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 
+const MODEL_NAME = "gemini-flash-lite-latest";
+
 interface CategoryInput {
   id: string;
   name: string;
@@ -17,10 +19,7 @@ export async function POST(req: NextRequest) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
-      {
-        error:
-          "GEMINI_API_KEY is not configured. Add GEMINI_API_KEY to your environment variables to enable AI categorization.",
-      },
+      { error: "GEMINI_API_KEY is not configured." },
       { status: 503 }
     );
   }
@@ -40,7 +39,7 @@ export async function POST(req: NextRequest) {
 
     if (highlights.length === 0) {
       return NextResponse.json(
-        { error: "Provide at least one highlight to categorize." },
+        { error: "Provide at least one highlight." },
         { status: 400 }
       );
     }
@@ -54,21 +53,14 @@ export async function POST(req: NextRequest) {
 
     const genAI = new GoogleGenerativeAI(apiKey);
     const model = genAI.getGenerativeModel({
-      model: "gemini-2.5-flash",
+      model: MODEL_NAME,
       generationConfig: {
         responseMimeType: "application/json",
       },
-      systemInstruction: `You categorize a user's daily meaningful highlights into their exact existing categories.
-Rules:
-1. Return ONLY valid JSON matching:
-{
-  "items": [
-    { "text": "exact highlight text", "categoryId": "matching category id", "categoryName": "matching category name" }
-  ],
-  "encouragement": "short motivating 1-sentence streak message (max 14 words, direct and warm, no emojis)"
-}
-2. Every highlight MUST be assigned to the single best-matching categoryId from the provided categories list. Never invent new category IDs.
-3. Preserve the user's highlight text cleanly without altering their meaning.`,
+      systemInstruction: `Categorize each highlight into the single best-matching category from the provided list.
+Return ONLY valid JSON:
+{"items":[{"text":"...","categoryId":"...","categoryName":"..."}]}
+Never invent category IDs. Keep each text unchanged.`,
     });
 
     const prompt = JSON.stringify({
@@ -81,10 +73,8 @@ Rules:
     });
 
     const result = await model.generateContent(prompt);
-    const raw = result.response.text();
-    const parsed = JSON.parse(raw) as {
+    const parsed = JSON.parse(result.response.text()) as {
       items?: CategorizedHighlight[];
-      encouragement?: string;
     };
 
     const validMap = new Map(categories.map((c) => [c.id, c]));
@@ -107,19 +97,13 @@ Rules:
       };
     });
 
-    return NextResponse.json({
-      items,
-      encouragement:
-        parsed.encouragement?.trim() || "Solid day logged. Keep the streak alive.",
-    });
+    return NextResponse.json({ items });
   } catch (err) {
     console.error("AI categorize error:", err);
     return NextResponse.json(
       {
         error:
-          err instanceof Error
-            ? err.message
-            : "Failed to categorize highlights with AI.",
+          err instanceof Error ? err.message : "Failed to categorize.",
       },
       { status: 500 }
     );
