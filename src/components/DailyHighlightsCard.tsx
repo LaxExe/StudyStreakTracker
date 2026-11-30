@@ -66,7 +66,6 @@ export default function DailyHighlightsCard({
   const [processingVoice, setProcessingVoice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Inline editing for already-saved today logs
   const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editCatId, setEditCatId] = useState("");
@@ -111,7 +110,6 @@ export default function DailyHighlightsCard({
     setRows((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  // Text submit -> AI categorize -> enter Draft Review to confirm
   const handleCategorizeText = async (e: React.FormEvent) => {
     e.preventDefault();
     const validRows = rows
@@ -165,7 +163,6 @@ export default function DailyHighlightsCard({
     }
   };
 
-  // Voice recording -> AI transcribe + categorize + weight -> enter Draft Review
   const toggleVoiceRecording = async () => {
     setError(null);
 
@@ -270,7 +267,6 @@ export default function DailyHighlightsCard({
     }
   };
 
-  // Draft Review actions
   const updateDraft = (id: string, patch: Partial<DraftItem>) => {
     setDrafts((prev) =>
       prev ? prev.map((d) => (d.id === id ? { ...d, ...patch } : d)) : prev
@@ -335,7 +331,6 @@ export default function DailyHighlightsCard({
     }
   };
 
-  // Inline edit saved log
   const startEditingLog = (log: ActivityLog) => {
     setEditingLogId(log.id);
     setEditText(log.text);
@@ -354,14 +349,14 @@ export default function DailyHighlightsCard({
   };
 
   return (
-    <section className="bg-white border border-[#d8dee4] rounded-[6px] shadow-2xs overflow-visible">
-      {/* Header */}
-      <div className="px-3.5 py-2.5 bg-[#f6f8fa] border-b border-[#d8dee4] rounded-t-[6px] flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold text-[#171717]">
+    <section className="space-y-2.5 pt-4 md:pt-0 border-t md:border-t-0 border-[#ebebeb]">
+      {/* Minimal Borderless Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-xs sm:text-sm font-semibold text-[#171717]">
             {drafts ? "Confirm" : "Today"}
-          </span>
-          <span className="text-[11px] font-mono text-[#737373]">
+          </h2>
+          <span className="text-[11px] font-mono text-[#a8a8a8]">
             {drafts ? `${drafts.length}` : todayShort}
           </span>
         </div>
@@ -374,7 +369,7 @@ export default function DailyHighlightsCard({
             className={`relative inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-[4px] border transition-all active:scale-95 cursor-pointer disabled:opacity-50 ${
               isRecording
                 ? "bg-[#cf222e] text-white border-[#a40e26]"
-                : "bg-white hover:bg-[#eef1f4] text-[#171717] border-[#d8dee4]"
+                : "bg-white hover:bg-[#f6f8fa] text-[#171717] border-[#d8dee4]"
             }`}
           >
             {isRecording && (
@@ -416,18 +411,15 @@ export default function DailyHighlightsCard({
         </div>
       </div>
 
-      {/* DRAFT REVIEW & CONFIRM MODE (after speaking or categorizing) */}
+      {/* DRAFT REVIEW & CONFIRM */}
       {drafts && (
-        <div className="p-3.5 space-y-2.5 animate-fadeIn">
+        <div className="space-y-2.5 animate-fadeIn">
           <div className="divide-y divide-[#ebebeb]">
             {drafts.map((item) => {
               const catColor =
                 categoryMap.get(item.categoryId)?.color || "#2da44e";
               return (
-                <div
-                  key={item.id}
-                  className="py-2.5 first:pt-0 space-y-1.5"
-                >
+                <div key={item.id} className="py-2.5 first:pt-0 space-y-1.5">
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
@@ -436,13 +428,13 @@ export default function DailyHighlightsCard({
                         updateDraft(item.id, { text: e.target.value })
                       }
                       placeholder="Activity"
-                      className="flex-1 min-w-0 px-2 py-1 text-xs sm:text-sm bg-[#fafafa] border border-[#d8dee4] rounded-[4px] text-[#171717] focus:outline-none focus:bg-white focus:border-[#171717]"
+                      className="flex-1 min-w-0 px-2 py-1 text-xs sm:text-sm bg-white border border-[#d8dee4] rounded-[4px] text-[#171717] focus:outline-none focus:border-[#171717]"
                     />
                     <button
                       type="button"
                       onClick={() => removeDraft(item.id)}
                       title="Delete"
-                      className="p-1 text-[#a8a8a8] hover:text-[#cf222e] hover:bg-[#ffebe9] rounded-[4px] transition-colors cursor-pointer shrink-0"
+                      className="p-1 text-[#a8a8a8] hover:text-[#cf222e] rounded-[4px] transition-colors cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -460,7 +452,7 @@ export default function DailyHighlightsCard({
                           });
                         }
                       }}
-                      className="h-6 px-1.5 text-[11px] font-mono bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] text-[#171717] focus:outline-none focus:border-[#171717]"
+                      className="h-6 px-1.5 text-[11px] font-mono bg-white border border-[#d8dee4] rounded-[4px] text-[#171717] focus:outline-none focus:border-[#171717]"
                     >
                       {categories.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -480,12 +472,12 @@ export default function DailyHighlightsCard({
             })}
           </div>
 
-          <div className="pt-2.5 border-t border-[#ebebeb] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="pt-2 border-t border-[#ebebeb] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={addDraftRow}
-                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono text-[#525252] hover:text-[#171717] bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-mono text-[#525252] hover:text-[#171717] cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
                 <span>Add</span>
@@ -493,7 +485,7 @@ export default function DailyHighlightsCard({
               <button
                 type="button"
                 onClick={() => setDrafts(null)}
-                className="px-2 py-1 text-[11px] font-mono text-[#737373] hover:text-[#171717] rounded-[4px] cursor-pointer"
+                className="text-[11px] font-mono text-[#a8a8a8] hover:text-[#171717] cursor-pointer"
               >
                 Cancel
               </button>
@@ -516,7 +508,7 @@ export default function DailyHighlightsCard({
         </div>
       )}
 
-      {/* LOGGED TODAY LIST (with inline weight pie, edit, and delete) */}
+      {/* LOGGED TODAY LIST */}
       {!drafts && hasLoggedToday && !showFormWhenLogged && (
         <ul className="divide-y divide-[#ebebeb]">
           {todayLogs.map((item, idx) => {
@@ -525,20 +517,20 @@ export default function DailyHighlightsCard({
             const isEditing = editingLogId === item.id;
 
             return (
-              <li key={item.id} className="group px-3.5 py-2.5 text-xs">
+              <li key={item.id} className="group py-2.5 text-xs">
                 {isEditing ? (
                   <div className="space-y-1.5">
                     <input
                       type="text"
                       value={editText}
                       onChange={(e) => setEditText(e.target.value)}
-                      className="w-full px-2 py-1 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
+                      className="w-full px-2 py-1 text-xs bg-white border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
                     />
                     <div className="flex items-center justify-between gap-2">
                       <select
                         value={editCatId}
                         onChange={(e) => setEditCatId(e.target.value)}
-                        className="h-6 px-1.5 text-[11px] font-mono bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px]"
+                        className="h-6 px-1.5 text-[11px] font-mono bg-white border border-[#d8dee4] rounded-[4px]"
                       >
                         {categories.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -570,29 +562,26 @@ export default function DailyHighlightsCard({
                       <span className="text-[11px] font-mono text-[#a8a8a8] w-3 text-right shrink-0">
                         {idx + 1}
                       </span>
-                      <span className="text-[#171717] truncate">
+                      <span
+                        className="w-1.5 h-1.5 rounded-[1px] shrink-0"
+                        style={{ backgroundColor: catColor }}
+                      />
+                      <span className="text-xs sm:text-sm text-[#171717] truncate">
                         {item.text}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       <WeightPieControl
                         value={item.weight}
                         onChange={(w) => void onUpdateLog(item.id, { weight: w })}
                         colorHex={catColor}
                       />
-                      <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono bg-[#f6f8fa] border border-[#ebebeb] rounded-[3px] text-[#525252]">
-                        <span
-                          className="w-1.5 h-1.5 rounded-[1px]"
-                          style={{ backgroundColor: catColor }}
-                        />
-                        {item.categoryName}
-                      </span>
                       <button
                         type="button"
                         onClick={() => startEditingLog(item)}
                         title="Edit"
-                        className="p-1 text-[#a8a8a8] hover:text-[#171717] hover:bg-[#f6f8fa] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                        className="p-1 text-[#a8a8a8] hover:text-[#171717] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -600,7 +589,7 @@ export default function DailyHighlightsCard({
                         type="button"
                         onClick={() => void onDeleteLog(item.id)}
                         title="Delete"
-                        className="p-1 text-[#a8a8a8] hover:text-[#cf222e] hover:bg-[#ffebe9] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                        className="p-1 text-[#a8a8a8] hover:text-[#cf222e] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -613,15 +602,12 @@ export default function DailyHighlightsCard({
         </ul>
       )}
 
-      {/* INPUT FORM (with per-row pie weight control) */}
+      {/* CLEAN UNDERLINE INPUT FORM */}
       {isFormVisible && (
-        <form onSubmit={handleCategorizeText} className="p-3.5 space-y-2.5">
+        <form onSubmit={handleCategorizeText} className="space-y-2.5">
           <div className="divide-y divide-[#ebebeb]">
             {rows.map((row, i) => (
-              <div
-                key={i}
-                className="group flex items-center gap-2 py-2 first:pt-0"
-              >
+              <div key={i} className="group flex items-center gap-2.5 py-2.5">
                 <span className="text-[11px] font-mono text-[#a8a8a8] w-3 text-right shrink-0 select-none">
                   {i + 1}
                 </span>
@@ -632,7 +618,7 @@ export default function DailyHighlightsCard({
                   placeholder={i === 0 ? "What did you get done?" : ""}
                   aria-label={`Highlight ${i + 1}`}
                   disabled={submitting || processingVoice}
-                  className="flex-1 min-w-0 bg-transparent border-none outline-none text-xs sm:text-sm text-[#171717] placeholder:text-[#a8a8a8]"
+                  className="flex-1 min-w-0 bg-transparent border-none outline-none text-sm text-[#171717] placeholder:text-[#a8a8a8]"
                 />
                 <WeightPieControl
                   value={row.weight}
@@ -651,13 +637,13 @@ export default function DailyHighlightsCard({
             ))}
           </div>
 
-          <div className="pt-2.5 border-t border-[#ebebeb] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="pt-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
               {rows.length < 5 && (
                 <button
                   type="button"
                   onClick={addRow}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono text-[#525252] hover:text-[#171717] bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-mono text-[#525252] hover:text-[#171717] cursor-pointer"
                 >
                   <Plus className="w-3 h-3" />
                   <span>Add</span>
@@ -685,9 +671,7 @@ export default function DailyHighlightsCard({
       )}
 
       {error && (
-        <div className="px-3.5 py-2 bg-[#ffebe9] border-t border-[#ff8182]/40 rounded-b-[6px] text-[11px] text-[#cf222e] font-mono">
-          {error}
-        </div>
+        <p className="text-[11px] text-[#cf222e] font-mono">{error}</p>
       )}
     </section>
   );
