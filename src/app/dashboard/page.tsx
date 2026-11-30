@@ -14,6 +14,7 @@ import {
 } from "@/lib/store";
 import { computeStreakStats, toLocalDateString } from "@/lib/stats";
 import StreakBanner from "@/components/StreakBanner";
+import PlantGarden from "@/components/PlantGarden";
 import DailyHighlightsCard from "@/components/DailyHighlightsCard";
 import MonthlyContributionWall from "@/components/MonthlyContributionWall";
 import DayDetailPanel from "@/components/DayDetailPanel";
@@ -214,7 +215,16 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div className="md:col-span-7">
+        <div className="md:col-span-7 space-y-4">
+          {!loadingData && (
+            <PlantGarden
+              categories={categories}
+              logs={logs}
+              activeCategoryId={activeCategoryId}
+              onSelectCategory={setActiveCategoryId}
+            />
+          )}
+
           {loadingData ? (
             <div className="bg-white border border-[#d8dee4] rounded-[6px] h-64 flex items-center justify-center text-xs font-mono text-[#a8a8a8]">
               ...

@@ -258,6 +258,90 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
   };
 }
 
+export interface PlantState {
+  growth: number; // 0..100
+  stage: "seed" | "sprout" | "growing" | "thriving" | "bloom";
+  loggedToday: boolean;
+  shrinking: boolean;
+  consecutiveMissed: number;
+}
+
+/**
+ * Computes a plant's live growth (0..100) from its category's daily logs:
+ * - Each day logged grows the plant (+6 to +16 based on that day's average weight 1..10).
+ * - Each missed day after the first log shrinks the plant (-6 per missed day, floored at 8).
+ * - Today is never penalized before the day ends.
+ */
+export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
+  if (categoryLogs.length === 0) {
+    return {
+      growth: 0,
+      stage: "seed",
+      loggedToday: false,
+      shrinking: false,
+      consecutiveMissed: 0,
+    };
+  }
+
+  const byDate = new Map<string, ActivityLog[]>();
+  for (const log of categoryLogs) {
+    const list = byDate.get(log.date);
+    if (list) list.push(log);
+    else byDate.set(log.date, [log]);
+  }
+
+  const sortedDates = Array.from(byDate.keys()).sort();
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayStr = toLocalDateString(today);
+
+  const firstDate = new Date(`${sortedDates[0]}T00:00:00`);
+  // Cap simulation window to last 45 days for snappy responsiveness
+  const windowStart = new Date(today);
+  windowStart.setDate(windowStart.getDate() - 45);
+  const start = firstDate > windowStart ? firstDate : windowStart;
+
+  let growth = 12;
+  let consecutiveMissed = 0;
+
+  const cursor = new Date(start);
+  while (cursor.getTime() <= today.getTime()) {
+    const ds = toLocalDateString(cursor);
+    const dayLogs = byDate.get(ds);
+    if (dayLogs && dayLogs.length > 0) {
+      const avg = computeDayAverage(dayLogs);
+      // 1/10 -> +6, 5/10 -> +11, 10/10 -> +18
+      const gain = Math.round(5 + avg * 1.3);
+      growth = Math.min(100, growth + gain);
+      consecutiveMissed = 0;
+    } else if (ds !== todayStr) {
+      growth = Math.max(8, growth - 6);
+      consecutiveMissed += 1;
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  const loggedToday = byDate.has(todayStr);
+  const stage: PlantState["stage"] =
+    growth <= 10
+      ? "seed"
+      : growth < 35
+      ? "sprout"
+      : growth < 65
+      ? "growing"
+      : growth < 88
+      ? "thriving"
+      : "bloom";
+
+  return {
+    growth,
+    stage,
+    loggedToday,
+    shrinking: !loggedToday && consecutiveMissed > 0,
+    consecutiveMissed,
+  };
+}
+
 export function formatDateHeading(dateStr: string): string {
   const todayStr = toLocalDateString(new Date());
   const y = new Date();

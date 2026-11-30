@@ -11,10 +11,33 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "StudyStreak Tracker",
+  metadataBase: new URL("https://studystreak-tracker-mauve.vercel.app"),
+  title: {
+    default: "StudyStreak Tracker",
+    template: "%s · StudyStreak Tracker",
+  },
   description:
-    "Developer-grade voice activity logger with a GitHub-style contribution wall and category filters.",
+    "Log 3–5 daily highlights by voice or text, weight each effort from 1–10, and grow a unique plant for every tracker.",
   applicationName: "StudyStreak Tracker",
+  openGraph: {
+    title: "StudyStreak Tracker",
+    description:
+      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant for every tracker.",
+    url: "https://studystreak-tracker-mauve.vercel.app",
+    siteName: "StudyStreak Tracker",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "StudyStreak Tracker",
+    description:
+      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant for every tracker.",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "StudyStreak",
+  },
 };
 
 export default function RootLayout({
