@@ -1,0 +1,233 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following strict per-user
+// data structures for StudyStreak Tracker (no public read/write):
+//
+// Collection: /users/{uid}
+// Document ID: Firebase Auth UID
+// Fields:
+//   - email: string | null (optional; if string, 0..254 chars) - User email (PII, owner-only)
+//   - username: string (required, 1..40 chars) - Display username
+//   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
+//   - updatedAt: number (required, > 0) - Epoch timestamp (ms)
+//
+// Subcollection: /users/{uid}/categories/{categoryId}
+// Document ID: Category ID
+// Fields:
+//   - name: string (required, 1..50 chars) - Category display name
+//   - slug: string (required, 1..60 chars) - URL/lookup-friendly slug
+//   - color: string (required, 4..9 chars, hex color regex) - Category hex color
+//   - keywords: list (required, size <= 30) - Matching keywords for voice/text parsing
+//   - pointsPerHour: number (required, > 0 && <= 100) - Points earned per hour
+//   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
+//
+// Subcollection: /users/{uid}/logs/{logId}
+// Document ID: Study log ID
+// Fields:
+//   - categoryId: string (required, 1..100 chars) - Reference to category ID
+//   - categoryName: string (required, 1..50 chars) - Denormalized category name
+//   - title: string (required, 1..140 chars) - Short summary of study session
+//   - rawTranscript: string (required, 0..500 chars) - Original voice/text transcript
+//   - durationHours: number (required, > 0 && <= 24) - Session duration in hours
+//   - points: number (required, > 0 && <= 2400) - Calculated points for the session
+//   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
+//   - source: string (required, in ['voice', 'text', 'manual']) - Input source
+//   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped to userId
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID field (if present) matches authenticated user on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify UID field (if present) is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate that all required fields exist in the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the incoming document contains ONLY allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate that a required field is a string within [minLen, maxLen]
+    function isValidString(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    // Validate optional nullable email string (max 254 chars)
+    function isValidOptionalEmail(data) {
+      return !('email' in data) ||
+             data.email == null ||
+             (data.email is string && data.email.size() <= 254);
+    }
+
+    // Validate positive number (> 0)
+    function isPositiveNumber(value) {
+      return value is number && value > 0;
+    }
+
+    // Validate number within (0, maxVal]
+    function isPositiveNumberUpTo(value, maxVal) {
+      return value is number && value > 0 && value <= maxVal;
+    }
+
+    // Validate hex color string (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA)
+    function isValidHexColor(color) {
+      return color is string &&
+             color.size() >= 4 &&
+             color.size() <= 9 &&
+             color.matches('^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$');
+    }
+
+    // Validate YYYY-MM-DD calendar date format (format check only)
+    function isValidCalendarDate(dateStr) {
+      return dateStr is string &&
+             dateStr.size() == 10 &&
+             dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // Validate list with max size bound
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['email', 'username', 'createdAt', 'updatedAt']) &&
+             hasRequiredFields(['username', 'createdAt', 'updatedAt']) &&
+             isValidOptionalEmail(data) &&
+             isValidString(data.username, 1, 40) &&
+             isPositiveNumber(data.createdAt) &&
+             isPositiveNumber(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return hasOnlyAllowedFields(['name', 'slug', 'color', 'keywords', 'pointsPerHour', 'createdAt']) &&
+             hasRequiredFields(['name', 'slug', 'color', 'keywords', 'pointsPerHour', 'createdAt']) &&
+             isValidString(data.name, 1, 50) &&
+             isValidString(data.slug, 1, 60) &&
+             isValidHexColor(data.color) &&
+             isValidList(data.keywords, 30) &&
+             isPositiveNumberUpTo(data.pointsPerHour, 100) &&
+             isPositiveNumber(data.createdAt);
+    }
+
+    function isValidLog(data) {
+      return hasOnlyAllowedFields([
+               'categoryId',
+               'categoryName',
+               'title',
+               'rawTranscript',
+               'durationHours',
+               'points',
+               'date',
+               'source',
+               'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'categoryId',
+               'categoryName',
+               'title',
+               'rawTranscript',
+               'durationHours',
+               'points',
+               'date',
+               'source',
+               'createdAt'
+             ]) &&
+             isValidString(data.categoryId, 1, 100) &&
+             isValidString(data.categoryName, 1, 50) &&
+             isValidString(data.title, 1, 140) &&
+             isValidString(data.rawTranscript, 0, 500) &&
+             isPositiveNumberUpTo(data.durationHours, 24) &&
+             isPositiveNumberUpTo(data.points, 2400) &&
+             isValidCalendarDate(data.date) &&
+             data.source in ['voice', 'text', 'manual'] &&
+             isPositiveNumber(data.createdAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User profile documents (contains PII: email; strict owner-only access)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       uidUnchanged() &&
+                       isValidUser(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       uidNotModified() &&
+                       areImmutableFieldsUnchanged(['createdAt']) &&
+                       isValidUser(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      // User's study categories subcollection
+      match /categories/{categoryId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidCategory(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         areImmutableFieldsUnchanged(['createdAt']) &&
+                         isValidCategory(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // User's study logs subcollection
+      match /logs/{logId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidLog(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         areImmutableFieldsUnchanged(['createdAt']) &&
+                         isValidLog(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
