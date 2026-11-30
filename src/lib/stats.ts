@@ -1,5 +1,7 @@
 import { ActivityLog } from "@/types/tracker";
 
+export type IntensityLevel = 0 | 1 | 2 | 3 | 4;
+
 export interface DaySummary {
   date: string; // YYYY-MM-DD
   dayOfMonth: number;
@@ -7,7 +9,8 @@ export interface DaySummary {
   isToday: boolean;
   isFuture: boolean;
   count: number;
-  level: 0 | 1 | 2 | 3 | 4;
+  avgWeight: number;
+  level: IntensityLevel;
   logs: ActivityLog[];
 }
 
@@ -15,12 +18,14 @@ export interface StreakStats {
   currentStreak: number;
   longestStreak: number;
   loggedToday: boolean;
+  todayLevel: IntensityLevel;
   todayCount: number;
   activeDaysThisMonth: number;
   weekDays: {
     date: string;
     label: string;
     completed: boolean;
+    level: IntensityLevel;
     isToday: boolean;
   }[];
 }
@@ -32,11 +37,23 @@ export function toLocalDateString(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-function getLevelForCount(count: number): 0 | 1 | 2 | 3 | 4 {
-  if (count <= 0) return 0;
-  if (count === 1) return 1;
-  if (count === 2) return 2;
-  if (count <= 4) return 3;
+/**
+ * Computes proportional GitHub shade level (0..4) from the day's weighted logs.
+ * - Single 1/10..3/10 => Level 1 (lightest green)
+ * - 4/10..6/10        => Level 2 (medium-light green)
+ * - 7/10..8/10        => Level 3 (rich green)
+ * - 9/10..10/10       => Level 4 (deepest green)
+ * Multiple logs add a small volume boost (up to +1.5) so a full day of solid work reaches Level 4.
+ */
+export function getLevelForLogs(dayLogs: ActivityLog[]): IntensityLevel {
+  if (dayLogs.length === 0) return 0;
+  const avg =
+    dayLogs.reduce((sum, l) => sum + (l.weight || 5), 0) / dayLogs.length;
+  const volumeBonus = Math.min(1.5, (dayLogs.length - 1) * 0.5);
+  const score = avg + volumeBonus;
+  if (score <= 3.2) return 1;
+  if (score <= 6.2) return 2;
+  if (score <= 8.4) return 3;
   return 4;
 }
 
@@ -64,11 +81,9 @@ export function buildMonthGrid(
   const firstOfMonth = new Date(year, monthIndex, 1);
   const lastOfMonth = new Date(year, monthIndex + 1, 0);
 
-  // Start grid on Sunday of the week containing the 1st
   const gridStart = new Date(firstOfMonth);
   gridStart.setDate(gridStart.getDate() - gridStart.getDay());
 
-  // End grid on Saturday of the week containing the last day
   const gridEnd = new Date(lastOfMonth);
   gridEnd.setDate(gridEnd.getDate() + (6 - gridEnd.getDay()));
 
@@ -83,6 +98,12 @@ export function buildMonthGrid(
       cursor.getFullYear() === year && cursor.getMonth() === monthIndex;
     const dayLogs = byDate.get(dateStr) || [];
     const count = dayLogs.length;
+    const avgWeight =
+      count > 0
+        ? Math.round(
+            (dayLogs.reduce((s, l) => s + (l.weight || 5), 0) / count) * 10
+          ) / 10
+        : 0;
 
     if (inCurrentMonth && count > 0) {
       monthTotalLogs += count;
@@ -96,7 +117,8 @@ export function buildMonthGrid(
       isToday: dateStr === todayStr,
       isFuture: cursor.getTime() > today.getTime(),
       count,
-      level: getLevelForCount(count),
+      avgWeight,
+      level: getLevelForLogs(dayLogs),
       logs: dayLogs,
     });
 
@@ -164,14 +186,22 @@ export function buildYearWeeks(
         monthLabels.push({ label: MONTHS[lastMonth], weekIndex: w });
       }
       const dayLogs = byDate.get(dateStr) || [];
+      const count = dayLogs.length;
+      const avgWeight =
+        count > 0
+          ? Math.round(
+              (dayLogs.reduce((s, l) => s + (l.weight || 5), 0) / count) * 10
+            ) / 10
+          : 0;
       week.push({
         date: dateStr,
         dayOfMonth: cursor.getDate(),
         inCurrentMonth: true,
         isToday: dateStr === todayStr,
         isFuture: cursor.getTime() > today.getTime(),
-        count: dayLogs.length,
-        level: getLevelForCount(dayLogs.length),
+        count,
+        avgWeight,
+        level: getLevelForLogs(dayLogs),
         logs: dayLogs,
       });
       cursor.setDate(cursor.getDate() + 1);
@@ -187,18 +217,20 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
   today.setHours(0, 0, 0, 0);
   const todayStr = toLocalDateString(today);
 
-  const dateSet = new Set<string>();
-  let todayCount = 0;
+  const byDate = new Map<string, ActivityLog[]>();
   const activeMonthSet = new Set<string>();
   const thisMonthPrefix = todayStr.slice(0, 7);
 
   for (const l of logs) {
-    dateSet.add(l.date);
-    if (l.date === todayStr) todayCount += 1;
+    const list = byDate.get(l.date);
+    if (list) list.push(l);
+    else byDate.set(l.date, [l]);
     if (l.date.startsWith(thisMonthPrefix)) activeMonthSet.add(l.date);
   }
 
-  const sortedDates = Array.from(dateSet).sort();
+  const todayLogs = byDate.get(todayStr) || [];
+  const todayLevel = getLevelForLogs(todayLogs);
+  const sortedDates = Array.from(byDate.keys()).sort();
 
   let longestStreak = sortedDates.length > 0 ? 1 : 0;
   let run = 1;
@@ -222,25 +254,26 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
 
   let currentStreak = 0;
   let cursor: Date | null = null;
-  if (dateSet.has(todayStr)) cursor = new Date(today);
-  else if (dateSet.has(yesterdayStr)) cursor = new Date(yesterday);
+  if (byDate.has(todayStr)) cursor = new Date(today);
+  else if (byDate.has(yesterdayStr)) cursor = new Date(yesterday);
 
-  while (cursor && dateSet.has(toLocalDateString(cursor))) {
+  while (cursor && byDate.has(toLocalDateString(cursor))) {
     currentStreak += 1;
     cursor.setDate(cursor.getDate() - 1);
   }
 
-  // Last 7 days (ending today) for Duolingo-style weekly streak pills
   const SHORT_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
   const weekDays = [];
   for (let offset = 6; offset >= 0; offset--) {
     const d = new Date(today);
     d.setDate(d.getDate() - offset);
     const ds = toLocalDateString(d);
+    const dayLogs = byDate.get(ds) || [];
     weekDays.push({
       date: ds,
       label: SHORT_DAYS[d.getDay()],
-      completed: dateSet.has(ds),
+      completed: dayLogs.length > 0,
+      level: getLevelForLogs(dayLogs),
       isToday: offset === 0,
     });
   }
@@ -248,8 +281,9 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
   return {
     currentStreak,
     longestStreak,
-    loggedToday: todayCount > 0,
-    todayCount,
+    loggedToday: todayLogs.length > 0,
+    todayLevel,
+    todayCount: todayLogs.length,
     activeDaysThisMonth: activeMonthSet.size,
     weekDays,
   };

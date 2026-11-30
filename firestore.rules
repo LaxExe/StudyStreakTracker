@@ -30,6 +30,7 @@ rules_version = '2';
 //   - categoryId: string (required, 1..100 chars) - Reference to category ID
 //   - categoryName: string (required, 1..50 chars) - Denormalized category name
 //   - text: string (required, 1..300 chars) - Daily highlight text
+//   - weight: number (required, 1..10 inclusive) - Activity impact/effort weight
 //   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
 //   - source: string (required, in ['voice', 'text']) - Input source
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
@@ -98,6 +99,11 @@ service cloud.firestore {
       return value is number && value > 0;
     }
 
+    // Validate log weight (number between 1 and 10 inclusive)
+    function isValidWeight(value) {
+      return value is number && value >= 1 && value <= 10;
+    }
+
     // Validate hex color string (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA)
     function isValidHexColor(color) {
       return color is string &&
@@ -141,6 +147,7 @@ service cloud.firestore {
                'categoryId',
                'categoryName',
                'text',
+               'weight',
                'date',
                'source',
                'createdAt'
@@ -149,6 +156,7 @@ service cloud.firestore {
                'categoryId',
                'categoryName',
                'text',
+               'weight',
                'date',
                'source',
                'createdAt'
@@ -156,6 +164,7 @@ service cloud.firestore {
              isValidString(data.categoryId, 1, 100) &&
              isValidString(data.categoryName, 1, 50) &&
              isValidString(data.text, 1, 300) &&
+             isValidWeight(data.weight) &&
              isValidCalendarDate(data.date) &&
              data.source in ['voice', 'text'] &&
              isPositiveNumber(data.createdAt);
