@@ -11,32 +11,32 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://studystreak-tracker-mauve.vercel.app"),
+  metadataBase: new URL("https://leaflog-app.vercel.app"),
   title: {
-    default: "StudyStreak Tracker",
-    template: "%s · StudyStreak Tracker",
+    default: "LeafLog",
+    template: "%s · LeafLog",
   },
   description:
     "Log 3–5 daily highlights by voice or text, weight each effort from 1–10, and grow a unique plant for every tracker.",
-  applicationName: "StudyStreak Tracker",
+  applicationName: "LeafLog",
   openGraph: {
-    title: "StudyStreak Tracker",
+    title: "LeafLog",
     description:
-      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant for every tracker.",
-    url: "https://studystreak-tracker-mauve.vercel.app",
-    siteName: "StudyStreak Tracker",
+      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant shelf.",
+    url: "https://leaflog-app.vercel.app",
+    siteName: "LeafLog",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
-    title: "StudyStreak Tracker",
+    title: "LeafLog",
     description:
-      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant for every tracker.",
+      "Voice-first daily highlights, weighted 10-step contribution wall, and a living plant shelf.",
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "StudyStreak",
+    title: "LeafLog",
   },
 };
 

@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "StudyStreak Tracker",
-    short_name: "StudyStreak",
+    name: "LeafLog",
+    short_name: "LeafLog",
     description:
-      "Voice-first daily highlights, living plant garden, and GitHub-style contribution wall.",
+      "Voice-first daily highlights, living plant shelf, and weighted contribution calendar.",
     start_url: "/dashboard",
     display: "standalone",
     background_color: "#fafafa",

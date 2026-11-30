@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
 export const runtime = "edge";
-export const alt = "StudyStreak Tracker — Grow your streak like code";
+export const alt = "LeafLog — Log your day. Grow your streak.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -29,26 +29,16 @@ export default function OpenGraphImage() {
         {/* Top brand bar */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                width: "36px",
-                height: "36px",
-                padding: "4px",
-                gap: "4px",
-                backgroundColor: "#ffffff",
-                border: "2px solid #d8dee4",
-                borderRadius: "6px",
-              }}
-            >
-              <div style={{ width: "10px", height: "10px", backgroundColor: "#9be9a8", borderRadius: "2px" }} />
-              <div style={{ width: "10px", height: "10px", backgroundColor: "#40c463", borderRadius: "2px" }} />
-              <div style={{ width: "10px", height: "10px", backgroundColor: "#30a14e", borderRadius: "2px" }} />
-              <div style={{ width: "10px", height: "10px", backgroundColor: "#14532d", borderRadius: "2px" }} />
-            </div>
-            <span style={{ fontSize: "28px", fontWeight: 700, color: "#171717", letterSpacing: "-0.03em" }}>
-              studystreak
+            <svg width="44" height="44" viewBox="0 0 32 32" fill="none">
+              <rect x="1" y="1" width="30" height="30" rx="6" fill="#ffffff" stroke="#d8dee4" strokeWidth="1.5" />
+              <path d="M23.5 7.5 C15.5 7.5 10 12.2 9.5 19.5 C16.8 19.5 23.5 15.2 23.5 7.5 Z" fill="#2da44e" stroke="#14532d" strokeWidth="1.3" />
+              <path d="M8.5 22.5 C11.5 18.5 15.5 14.5 20.5 10.5" stroke="#14532d" strokeWidth="1.4" strokeLinecap="round" />
+              <rect x="7" y="23.5" width="4.5" height="3" rx="1" fill="#9be9a8" />
+              <rect x="13.25" y="23.5" width="4.5" height="3" rx="1" fill="#40c463" />
+              <rect x="19.5" y="23.5" width="5.5" height="3" rx="1" fill="#14532d" />
+            </svg>
+            <span style={{ fontSize: "32px", fontWeight: 700, color: "#171717", letterSpacing: "-0.03em" }}>
+              leaflog
             </span>
           </div>
 
@@ -124,7 +114,7 @@ export default function OpenGraphImage() {
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "16px", color: "#737373" }}>
             <span>Study · Work · Fitness · Personal</span>
-            <span>studystreak-tracker-mauve.vercel.app</span>
+            <span>leaflog-app.vercel.app</span>
           </div>
         </div>
       </div>
