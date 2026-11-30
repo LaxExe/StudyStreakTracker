@@ -59,20 +59,18 @@ export default function DayDetailPanel({
   };
 
   return (
-    <section className="bg-white border border-[#d8dee4] rounded-[6px] shadow-2xs overflow-visible">
-      <div className="px-3.5 py-2.5 bg-[#f6f8fa] border-b border-[#d8dee4] rounded-t-[6px] flex items-center justify-between gap-2">
+    <section className="pt-4 border-t border-[#ebebeb] space-y-2">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-[#171717]">
           {formatDateHeading(selectedDate)}
         </span>
-        <span className="text-[11px] font-mono text-[#737373]">
+        <span className="text-[11px] font-mono text-[#a8a8a8]">
           {dayLogs.length}
         </span>
       </div>
 
       {dayLogs.length === 0 ? (
-        <div className="py-8 text-center text-xs font-mono text-[#a8a8a8]">
-          No logs
-        </div>
+        <p className="py-4 text-xs font-mono text-[#a8a8a8]">No logs</p>
       ) : (
         <ul className="divide-y divide-[#ebebeb]">
           {dayLogs.map((log, idx) => {
@@ -80,10 +78,7 @@ export default function DayDetailPanel({
             const isEditing = editingId === log.id;
 
             return (
-              <li
-                key={log.id}
-                className="group px-3.5 py-2.5 hover:bg-[#fafafa] transition-colors"
-              >
+              <li key={log.id} className="group py-2.5">
                 {isEditing ? (
                   <div className="space-y-1.5">
                     <input
@@ -96,7 +91,7 @@ export default function DayDetailPanel({
                       <select
                         value={editCatId}
                         onChange={(e) => setEditCatId(e.target.value)}
-                        className="h-6 px-1.5 text-[11px] font-mono bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px]"
+                        className="h-6 px-1.5 text-[11px] font-mono bg-white border border-[#d8dee4] rounded-[4px]"
                       >
                         {categories.map((c) => (
                           <option key={c.id} value={c.id}>
@@ -132,14 +127,12 @@ export default function DayDetailPanel({
                         <p className="text-xs sm:text-sm text-[#171717] leading-snug">
                           {log.text}
                         </p>
-                        <div className="flex items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-[#f6f8fa] border border-[#ebebeb] rounded-[3px] text-[#525252]">
-                            <span
-                              className="w-1.5 h-1.5 rounded-[1px]"
-                              style={{ backgroundColor: color }}
-                            />
-                            {log.categoryName}
-                          </span>
+                        <div className="flex items-center gap-1.5 text-[10px] font-mono text-[#737373]">
+                          <span
+                            className="w-1.5 h-1.5 rounded-[1px]"
+                            style={{ backgroundColor: color }}
+                          />
+                          <span>{log.categoryName}</span>
                           {log.source === "voice" && (
                             <Mic className="w-2.5 h-2.5 text-[#a8a8a8]" />
                           )}
@@ -157,7 +150,7 @@ export default function DayDetailPanel({
                         type="button"
                         onClick={() => startEdit(log)}
                         title="Edit"
-                        className="p-1 text-[#a8a8a8] hover:text-[#171717] hover:bg-[#f6f8fa] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                        className="p-1 text-[#a8a8a8] hover:text-[#171717] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                       >
                         <Pencil className="w-3 h-3" />
                       </button>
@@ -165,7 +158,7 @@ export default function DayDetailPanel({
                         type="button"
                         onClick={() => void onDeleteLog(log.id)}
                         title="Delete"
-                        className="p-1 text-[#a8a8a8] hover:text-[#cf222e] hover:bg-[#ffebe9] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
+                        className="p-1 text-[#a8a8a8] hover:text-[#cf222e] rounded-[4px] opacity-100 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
