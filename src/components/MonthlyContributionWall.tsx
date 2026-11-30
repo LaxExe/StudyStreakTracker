@@ -104,10 +104,6 @@ export default function MonthlyContributionWall({
               <h2 className="text-xs sm:text-sm font-semibold text-[#171717] tracking-tight">
                 {monthData.monthLabel}
               </h2>
-              <span className="text-[11px] font-mono text-[#737373]">
-                · {monthData.monthActiveDays}{" "}
-                {monthData.monthActiveDays === 1 ? "day" : "days"}
-              </span>
             </>
           ) : (
             <h2 className="text-xs sm:text-sm font-semibold text-[#171717] tracking-tight">
@@ -301,10 +297,7 @@ export default function MonthlyContributionWall({
         )}
 
         {/* Legend */}
-        <div className="mt-3 pt-2.5 border-t border-[#ebebeb]/70 flex items-center justify-between text-[11px] font-mono text-[#737373]">
-          <span>
-            {activeCategory ? activeCategory.name : "All trackers"}
-          </span>
+        <div className="mt-3 pt-2.5 border-t border-[#ebebeb]/70 flex items-center justify-end text-[10px] font-mono text-[#a8a8a8]">
           <div className="flex items-center gap-1.5">
             <span>Less</span>
             {ramp.map((color, idx) => (

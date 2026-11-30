@@ -1,40 +1,23 @@
 "use client";
 
 import React from "react";
-import { Flame, Check, Trophy } from "lucide-react";
+import { Flame, Check } from "lucide-react";
 import { StreakStats } from "@/lib/stats";
 
 interface StreakBannerProps {
   stats: StreakStats;
-  encouragement?: string | null;
-  filterLabel?: string | null;
 }
 
-export default function StreakBanner({
-  stats,
-  encouragement,
-  filterLabel,
-}: StreakBannerProps) {
+export default function StreakBanner({ stats }: StreakBannerProps) {
   const { currentStreak, longestStreak, loggedToday, weekDays } = stats;
-
   const isAtRisk = currentStreak > 0 && !loggedToday;
 
-  const statusText = encouragement
-    ? encouragement
-    : loggedToday
-    ? currentStreak > 1
-      ? `${currentStreak} days in a row. Your streak is safe today.`
-      : "Day 1 locked in. Come back tomorrow to build your streak."
-    : isAtRisk
-    ? `Log today's highlights to keep your ${currentStreak}-day streak alive.`
-    : "Write 3–5 meaningful things you did today to start your streak.";
-
   return (
-    <section className="bg-white border border-[#d8dee4] rounded-[6px] p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      {/* Left: Flame + Streak Counter + Motivation */}
-      <div className="flex items-start sm:items-center gap-3.5">
-        <div
-          className={`w-11 h-11 rounded-[6px] border flex items-center justify-center shrink-0 transition-colors ${
+    <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-[#d8dee4] rounded-[6px] px-3.5 py-2.5 shadow-2xs">
+      {/* Streak Counter */}
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`w-8 h-8 rounded-[4px] border flex items-center justify-center shrink-0 ${
             loggedToday
               ? "bg-[#dafbe1] border-[#aceebb] text-[#1f883d]"
               : isAtRisk
@@ -43,7 +26,7 @@ export default function StreakBanner({
           }`}
         >
           <Flame
-            className={`w-5 h-5 ${
+            className={`w-4 h-4 ${
               loggedToday
                 ? "fill-[#2da44e] text-[#1f883d]"
                 : isAtRisk
@@ -51,62 +34,52 @@ export default function StreakBanner({
                 : ""
             }`}
           />
-        </div>
+        </span>
 
-        <div className="space-y-0.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-lg font-semibold font-mono tracking-tight text-[#171717]">
-              {currentStreak} {currentStreak === 1 ? "day" : "days"}
+        <div className="flex items-baseline gap-2">
+          <span className="text-base font-semibold font-mono text-[#171717]">
+            {currentStreak}d
+          </span>
+          <span className="text-[11px] font-mono text-[#737373]">
+            best {longestStreak}d
+          </span>
+          {isAtRisk && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-[3px] bg-[#fff8c5] border border-[#eac54f] text-[#9a6700]">
+              at risk
             </span>
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono bg-[#f6f8fa] border border-[#ebebeb] rounded-[4px] text-[#525252]">
-              <Trophy className="w-2.5 h-2.5 text-[#d97706]" />
-              best {longestStreak}
-            </span>
-            {filterLabel && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] text-[#171717]">
-                {filterLabel}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-[#525252]">{statusText}</p>
+          )}
         </div>
       </div>
 
-      {/* Right: 7-day Duolingo Streak Strip */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* 7-day checkmarks */}
+      <div className="flex items-center gap-1">
         {weekDays.map((day) => (
           <div
             key={day.date}
-            className="flex flex-col items-center gap-1"
             title={day.date}
+            className="flex flex-col items-center gap-0.5"
           >
-            <div
-              className={`w-7 h-7 rounded-[4px] border flex items-center justify-center transition-all ${
+            <span
+              className={`w-6 h-6 rounded-[3px] border flex items-center justify-center ${
                 day.completed
                   ? "bg-[#2da44e] border-[#1b7f37] text-white"
                   : day.isToday
-                  ? "bg-[#fafafa] border-[#171717] border-dashed text-[#737373]"
-                  : "bg-[#f6f8fa] border-[#ebebeb] text-[#a8a8a8]"
+                  ? "bg-[#fafafa] border-[#171717] border-dashed"
+                  : "bg-[#f6f8fa] border-[#ebebeb]"
               }`}
             >
-              {day.completed ? (
-                <Check className="w-3.5 h-3.5 stroke-[3]" />
-              ) : (
-                <span className="w-1.5 h-1.5 rounded-[1px] bg-[#d8dee4]" />
-              )}
-            </div>
+              {day.completed && <Check className="w-3 h-3 stroke-[3]" />}
+            </span>
             <span
-              className={`text-[10px] font-mono ${
-                day.isToday
-                  ? "text-[#171717] font-semibold"
-                  : "text-[#737373]"
+              className={`text-[9px] font-mono ${
+                day.isToday ? "text-[#171717] font-semibold" : "text-[#a8a8a8]"
               }`}
             >
-              {day.label}
+              {day.label[0]}
             </span>
           </div>
         ))}
       </div>
-    </section>
+    </div>
   );
 }
