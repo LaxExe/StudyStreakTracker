@@ -1,12 +1,11 @@
-export type LogSource = "voice" | "text" | "manual";
+export type LogSource = "voice" | "text";
 
 export interface Category {
   id: string;
   name: string;
   slug: string;
+  description: string;
   color: string;
-  keywords: string[];
-  pointsPerHour: number;
   createdAt: number;
 }
 
@@ -14,25 +13,10 @@ export interface ActivityLog {
   id: string;
   categoryId: string;
   categoryName: string;
-  title: string;
-  rawTranscript: string;
-  durationHours: number;
-  points: number;
+  text: string;
   date: string; // YYYY-MM-DD (local date)
   source: LogSource;
   createdAt: number;
-}
-
-export interface ParsedLogDraft {
-  categoryId: string;
-  categoryName: string;
-  title: string;
-  rawTranscript: string;
-  durationHours: number;
-  points: number;
-  date: string;
-  confidence: "high" | "medium" | "low";
-  matchedKeyword?: string;
 }
 
 export interface AccentOption {
@@ -84,7 +68,9 @@ export const ACCENT_PALETTE: AccentOption[] = [
   },
 ];
 
-export function getRampForColor(hex: string): [string, string, string, string, string] {
+export function getRampForColor(
+  hex: string
+): [string, string, string, string, string] {
   const found = ACCENT_PALETTE.find(
     (c) => c.hex.toLowerCase() === hex.toLowerCase()
   );
@@ -95,127 +81,25 @@ export const DEFAULT_CATEGORIES: Omit<Category, "id" | "createdAt">[] = [
   {
     name: "Study",
     slug: "study",
+    description: "Courses, math, reading, lectures, problem sets, and learning",
     color: "#2da44e",
-    keywords: [
-      "study",
-      "studying",
-      "linear algebra",
-      "algebra",
-      "calculus",
-      "math",
-      "physics",
-      "chemistry",
-      "biology",
-      "lecture",
-      "course",
-      "homework",
-      "assignment",
-      "exam",
-      "midterm",
-      "final",
-      "leetcode",
-      "dsa",
-      "algorithms",
-      "reading",
-      "notes",
-      "flashcards",
-      "anki",
-      "research",
-      "paper",
-    ],
-    pointsPerHour: 1,
   },
   {
     name: "Work",
     slug: "work",
+    description: "Engineering, side projects, internships, meetings, and shipping",
     color: "#0969da",
-    keywords: [
-      "work",
-      "working",
-      "job",
-      "office",
-      "meeting",
-      "sprint",
-      "pr",
-      "pull request",
-      "code",
-      "coding",
-      "programming",
-      "backend",
-      "frontend",
-      "api",
-      "deploy",
-      "ship",
-      "client",
-      "project",
-      "debug",
-      "review",
-      "ticket",
-      "intern",
-      "internship",
-    ],
-    pointsPerHour: 1,
   },
   {
     name: "Fitness",
     slug: "fitness",
+    description: "Gym sessions, workouts, running, sports, and physical health",
     color: "#d97706",
-    keywords: [
-      "gym",
-      "fitness",
-      "workout",
-      "work out",
-      "lift",
-      "lifting",
-      "weights",
-      "run",
-      "running",
-      "jog",
-      "cardio",
-      "swim",
-      "swimming",
-      "bike",
-      "cycling",
-      "yoga",
-      "stretch",
-      "exercise",
-      "pushups",
-      "calisthenics",
-      "basketball",
-      "soccer",
-      "tennis",
-      "hike",
-      "walk",
-      "walking",
-    ],
-    pointsPerHour: 1,
   },
   {
     name: "Personal",
     slug: "personal",
+    description: "Hobbies, friends, reflection, music, cooking, and life wins",
     color: "#8250df",
-    keywords: [
-      "personal",
-      "journal",
-      "journaling",
-      "meditate",
-      "meditation",
-      "cook",
-      "cooking",
-      "guitar",
-      "piano",
-      "music",
-      "draw",
-      "drawing",
-      "design",
-      "write",
-      "writing",
-      "book",
-      "hobby",
-      "clean",
-      "cleaning",
-      "errands",
-    ],
-    pointsPerHour: 1,
   },
 ];

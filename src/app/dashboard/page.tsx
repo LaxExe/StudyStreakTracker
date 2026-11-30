@@ -6,16 +6,17 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { ActivityLog, Category } from "@/types/tracker";
 import {
-  createLog,
+  createLogsBatch,
   deleteLog,
   loadCategories,
   loadLogs,
 } from "@/lib/store";
-import { computeStreakStats, formatHours } from "@/lib/stats";
-import VoiceLogger from "@/components/VoiceLogger";
-import ContributionGraph from "@/components/ContributionGraph";
-import ActivityTimeline from "@/components/ActivityTimeline";
-import { Flame, Trophy, Clock, Zap, Plus } from "lucide-react";
+import { computeStreakStats, toLocalDateString } from "@/lib/stats";
+import StreakBanner from "@/components/StreakBanner";
+import DailyHighlightsCard from "@/components/DailyHighlightsCard";
+import MonthlyContributionWall from "@/components/MonthlyContributionWall";
+import DayDetailPanel from "@/components/DayDetailPanel";
+import { Plus } from "lucide-react";
 
 export default function DashboardPage() {
   const { user, loading: authLoading } = useAuth();
@@ -27,7 +28,10 @@ export default function DashboardPage() {
   const [activeCategoryId, setActiveCategoryId] = useState<string | "all">(
     "all"
   );
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>(() =>
+    toLocalDateString()
+  );
+  const [encouragement, setEncouragement] = useState<string | null>(null);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -56,6 +60,8 @@ export default function DashboardPage() {
     }
   }, [user, refreshData]);
 
+  const todayStr = useMemo(() => toLocalDateString(), []);
+
   const activeCategory = useMemo(
     () =>
       activeCategoryId === "all"
@@ -72,18 +78,41 @@ export default function DashboardPage() {
     [logs, activeCategoryId]
   );
 
+  const todayLogs = useMemo(
+    () =>
+      logs
+        .filter((l) => l.date === todayStr)
+        .sort((a, b) => a.createdAt - b.createdAt),
+    [logs, todayStr]
+  );
+
   const stats = useMemo(
     () => computeStreakStats(filteredLogs),
     [filteredLogs]
   );
 
-  const handleCreateLog = async (
-    input: Omit<ActivityLog, "id" | "createdAt">
+  const handleSaveLogs = async (
+    items: {
+      text: string;
+      categoryId: string;
+      categoryName: string;
+      source: "voice" | "text";
+    }[],
+    aiEncouragement?: string
   ) => {
-    if (!user) throw new Error("Not authenticated");
-    const created = await createLog(user.uid, input);
-    setLogs((prev) => [created, ...prev]);
-    return created;
+    if (!user) return;
+    const created = await createLogsBatch(
+      user.uid,
+      items.map((item) => ({
+        ...item,
+        date: todayStr,
+      }))
+    );
+    setLogs((prev) => [...created.reverse(), ...prev]);
+    setSelectedDate(todayStr);
+    if (aiEncouragement) {
+      setEncouragement(aiEncouragement);
+    }
   };
 
   const handleDeleteLog = async (logId: string) => {
@@ -102,22 +131,26 @@ export default function DashboardPage() {
 
   return (
     <div className="py-5 sm:py-6 space-y-5 animate-fadeIn">
-      {/* Voice & Quick Command Logger */}
-      <VoiceLogger
-        categories={categories}
-        onCreateLog={handleCreateLog}
-        onUndoLog={handleDeleteLog}
+      {/* Duolingo-style Streak Motivation Banner */}
+      <StreakBanner
+        stats={stats}
+        encouragement={encouragement}
+        filterLabel={activeCategory?.name || null}
       />
 
-      {/* Filter Bar (All + Activity-Specific Trackers) */}
+      {/* Highlights-style Daily Log Card (3-5 meaningful things + LLM Voice) */}
+      <DailyHighlightsCard
+        categories={categories}
+        todayLogs={todayLogs}
+        onSaveLogs={handleSaveLogs}
+      />
+
+      {/* Tracker Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              setActiveCategoryId("all");
-              setSelectedDate(null);
-            }}
+            onClick={() => setActiveCategoryId("all")}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer ${
               activeCategoryId === "all"
                 ? "bg-[#171717] text-white border-[#171717]"
@@ -141,10 +174,7 @@ export default function DashboardPage() {
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => {
-                  setActiveCategoryId(cat.id);
-                  setSelectedDate(null);
-                }}
+                onClick={() => setActiveCategoryId(cat.id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-mono rounded-[4px] border transition-all active:scale-95 cursor-pointer ${
                   isActive
                     ? "bg-[#171717] text-white border-[#171717]"
@@ -177,78 +207,30 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* Metrics Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        <div className="bg-white border border-[#d8dee4] rounded-[6px] p-3 shadow-2xs">
-          <div className="flex items-center justify-between text-[11px] font-mono text-[#737373]">
-            <span>Current streak</span>
-            <Flame className="w-3.5 h-3.5 text-[#2da44e]" />
-          </div>
-          <div className="mt-1 text-xl font-semibold font-mono text-[#171717]">
-            {stats.currentStreak}
-            <span className="text-xs font-normal text-[#737373] ml-1">
-              {stats.currentStreak === 1 ? "day" : "days"}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white border border-[#d8dee4] rounded-[6px] p-3 shadow-2xs">
-          <div className="flex items-center justify-between text-[11px] font-mono text-[#737373]">
-            <span>Longest streak</span>
-            <Trophy className="w-3.5 h-3.5 text-[#d97706]" />
-          </div>
-          <div className="mt-1 text-xl font-semibold font-mono text-[#171717]">
-            {stats.longestStreak}
-            <span className="text-xs font-normal text-[#737373] ml-1">
-              {stats.longestStreak === 1 ? "day" : "days"}
-            </span>
-          </div>
-        </div>
-
-        <div className="bg-white border border-[#d8dee4] rounded-[6px] p-3 shadow-2xs">
-          <div className="flex items-center justify-between text-[11px] font-mono text-[#737373]">
-            <span>Total time</span>
-            <Clock className="w-3.5 h-3.5 text-[#0969da]" />
-          </div>
-          <div className="mt-1 text-xl font-semibold font-mono text-[#171717]">
-            {formatHours(stats.totalHours)}
-          </div>
-        </div>
-
-        <div className="bg-white border border-[#d8dee4] rounded-[6px] p-3 shadow-2xs">
-          <div className="flex items-center justify-between text-[11px] font-mono text-[#737373]">
-            <span>Total points</span>
-            <Zap className="w-3.5 h-3.5 text-[#8250df]" />
-          </div>
-          <div className="mt-1 text-xl font-semibold font-mono text-[#171717]">
-            {stats.totalPoints}
-            <span className="text-xs font-normal text-[#737373] ml-1">pts</span>
-          </div>
-        </div>
-      </div>
-
-      {/* GitHub-Style 52-Week Contribution Wall */}
+      {/* Monthly Contribution Wall + Click-a-Day Detail View */}
       {loadingData ? (
-        <div className="bg-white border border-[#d8dee4] rounded-[6px] h-44 flex items-center justify-center text-xs font-mono text-[#a8a8a8]">
-          Loading contribution wall...
+        <div className="bg-white border border-[#d8dee4] rounded-[6px] h-52 flex items-center justify-center text-xs font-mono text-[#a8a8a8]">
+          Loading...
         </div>
       ) : (
-        <ContributionGraph
-          logs={filteredLogs}
-          activeCategory={activeCategory}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-        />
-      )}
-
-      {/* Contribution Activity Timeline */}
-      {!loadingData && (
-        <ActivityTimeline
-          logs={filteredLogs}
-          categories={categories}
-          selectedDate={selectedDate}
-          onDeleteLog={handleDeleteLog}
-        />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-7">
+            <MonthlyContributionWall
+              logs={filteredLogs}
+              activeCategory={activeCategory}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+            />
+          </div>
+          <div className="lg:col-span-5">
+            <DayDetailPanel
+              selectedDate={selectedDate}
+              logs={filteredLogs}
+              categories={categories}
+              onDeleteLog={handleDeleteLog}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

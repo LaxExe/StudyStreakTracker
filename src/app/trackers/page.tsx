@@ -19,19 +19,15 @@ export default function TrackersPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Create form
   const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
   const [color, setColor] = useState(ACCENT_PALETTE[0].hex);
-  const [keywordsText, setKeywordsText] = useState("");
-  const [pointsPerHour, setPointsPerHour] = useState("1");
   const [saving, setSaving] = useState(false);
 
-  // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [editColor, setEditColor] = useState("");
-  const [editKeywords, setEditKeywords] = useState("");
-  const [editPph, setEditPph] = useState("1");
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -61,20 +57,14 @@ export default function TrackersPage() {
     if (!user || !name.trim()) return;
     setSaving(true);
     try {
-      const keywords = keywordsText
-        .split(",")
-        .map((k) => k.trim())
-        .filter(Boolean);
       const created = await createCategory(user.uid, {
         name: name.trim(),
+        description: description.trim(),
         color,
-        keywords,
-        pointsPerHour: Number.parseFloat(pointsPerHour) || 1,
       });
       setCategories((prev) => [...prev, created]);
       setName("");
-      setKeywordsText("");
-      setPointsPerHour("1");
+      setDescription("");
     } finally {
       setSaving(false);
     }
@@ -83,24 +73,16 @@ export default function TrackersPage() {
   const startEdit = (cat: Category) => {
     setEditingId(cat.id);
     setEditName(cat.name);
+    setEditDescription(cat.description);
     setEditColor(cat.color);
-    setEditKeywords(cat.keywords.join(", "));
-    setEditPph(String(cat.pointsPerHour));
   };
 
   const saveEdit = async (categoryId: string) => {
     if (!user || !editName.trim()) return;
-    const keywords = editKeywords
-      .split(",")
-      .map((k) => k.trim().toLowerCase())
-      .filter(Boolean);
-    const pph = Math.max(0.1, Math.min(100, Number.parseFloat(editPph) || 1));
-
     await updateCategory(user.uid, categoryId, {
       name: editName.trim(),
+      description: editDescription.trim(),
       color: editColor,
-      keywords,
-      pointsPerHour: pph,
     });
     setCategories((prev) =>
       prev.map((c) =>
@@ -108,9 +90,8 @@ export default function TrackersPage() {
           ? {
               ...c,
               name: editName.trim(),
+              description: editDescription.trim(),
               color: editColor,
-              keywords,
-              pointsPerHour: pph,
             }
           : c
       )
@@ -157,37 +138,22 @@ export default function TrackersPage() {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Gym, LeetCode, Music..."
+              placeholder="Gym, Linear Algebra, Side Project..."
               required
               className="w-full h-8 px-2.5 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:bg-white focus:border-[#171717]"
             />
           </div>
 
-          <div className="sm:col-span-6">
+          <div className="sm:col-span-8">
             <label className="block text-[10px] font-mono uppercase tracking-wider text-[#737373] mb-1">
-              Voice keywords (comma-separated)
+              What belongs here (guides AI categorization)
             </label>
             <input
               type="text"
-              value={keywordsText}
-              onChange={(e) => setKeywordsText(e.target.value)}
-              placeholder="gym, bench, cardio, lifting"
-              className="w-full h-8 px-2.5 text-xs font-mono bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:bg-white focus:border-[#171717]"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#737373] mb-1">
-              Pts / hr
-            </label>
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              max="100"
-              value={pointsPerHour}
-              onChange={(e) => setPointsPerHour(e.target.value)}
-              className="w-full h-8 px-2.5 text-xs font-mono bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:bg-white focus:border-[#171717]"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Workouts, lifting, cardio, and sports"
+              className="w-full h-8 px-2.5 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:bg-white focus:border-[#171717]"
             />
           </div>
         </div>
@@ -243,22 +209,14 @@ export default function TrackersPage() {
                         type="text"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        className="sm:col-span-3 h-8 px-2.5 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
+                        className="sm:col-span-4 h-8 px-2.5 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
                       />
                       <input
                         type="text"
-                        value={editKeywords}
-                        onChange={(e) => setEditKeywords(e.target.value)}
-                        className="sm:col-span-7 h-8 px-2.5 text-xs font-mono bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
-                      />
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        max="100"
-                        value={editPph}
-                        onChange={(e) => setEditPph(e.target.value)}
-                        className="sm:col-span-2 h-8 px-2.5 text-xs font-mono bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        placeholder="Short description for AI categorization"
+                        className="sm:col-span-8 h-8 px-2.5 text-xs bg-[#fafafa] border border-[#d8dee4] rounded-[4px] focus:outline-none focus:border-[#171717]"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
@@ -299,7 +257,7 @@ export default function TrackersPage() {
                   </div>
                 ) : (
                   <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1.5 min-w-0">
+                    <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span
                           className="w-3 h-3 rounded-[3px] shrink-0"
@@ -308,25 +266,12 @@ export default function TrackersPage() {
                         <span className="text-sm font-medium text-[#171717]">
                           {cat.name}
                         </span>
-                        <span className="text-[11px] font-mono text-[#737373] bg-[#f6f8fa] border border-[#ebebeb] px-1.5 py-0.5 rounded-[4px]">
-                          {cat.pointsPerHour} pt/hr
-                        </span>
                       </div>
-                      <div className="flex flex-wrap gap-1">
-                        {cat.keywords.slice(0, 12).map((kw) => (
-                          <span
-                            key={kw}
-                            className="text-[10px] font-mono text-[#525252] bg-[#fafafa] border border-[#ebebeb] px-1.5 py-0.5 rounded-[3px]"
-                          >
-                            {kw}
-                          </span>
-                        ))}
-                        {cat.keywords.length > 12 && (
-                          <span className="text-[10px] font-mono text-[#a8a8a8] px-1 py-0.5">
-                            +{cat.keywords.length - 12}
-                          </span>
-                        )}
-                      </div>
+                      {cat.description && (
+                        <p className="text-xs text-[#737373]">
+                          {cat.description}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
