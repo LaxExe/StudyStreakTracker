@@ -20,11 +20,23 @@ export interface ActivityLog {
   createdAt: number;
 }
 
+export type PlantSpecies =
+  | "fern"
+  | "agave"
+  | "sunflower"
+  | "lavender"
+  | "bamboo"
+  | "tulip"
+  | "lotus"
+  | "bonsai";
+
 export interface AccentOption {
   name: string;
   hex: string;
   lightHex: string; // 10% tint
   darkHex: string;  // 100% deep shade
+  species: PlantSpecies;
+  speciesLabel: string;
 }
 
 export const ACCENT_PALETTE: AccentOption[] = [
@@ -33,50 +45,79 @@ export const ACCENT_PALETTE: AccentOption[] = [
     hex: "#2da44e",
     lightHex: "#e6f9eb",
     darkHex: "#14532d",
+    species: "fern",
+    speciesLabel: "Fern",
   },
   {
     name: "Electric Blue",
     hex: "#0969da",
     lightHex: "#e3f2ff",
     darkHex: "#0a3069",
+    species: "agave",
+    speciesLabel: "Agave",
   },
   {
     name: "Amber",
     hex: "#d97706",
     lightHex: "#fef3c7",
     darkHex: "#78350f",
+    species: "sunflower",
+    speciesLabel: "Sunflower",
   },
   {
     name: "Purple",
     hex: "#8250df",
     lightHex: "#f3e8ff",
     darkHex: "#3b0764",
+    species: "lavender",
+    speciesLabel: "Lavender",
   },
   {
     name: "Emerald",
     hex: "#10b981",
     lightHex: "#d1fae5",
     darkHex: "#064e3b",
+    species: "bamboo",
+    speciesLabel: "Bamboo",
   },
   {
     name: "Crimson",
     hex: "#cf222e",
     lightHex: "#ffe4e6",
     darkHex: "#7f1d1d",
+    species: "tulip",
+    speciesLabel: "Tulip",
   },
   {
     name: "Cyan",
     hex: "#0891b2",
     lightHex: "#cffafe",
     darkHex: "#164e63",
+    species: "lotus",
+    speciesLabel: "Lotus",
   },
   {
     name: "Ink",
     hex: "#171717",
     lightHex: "#e5e5e5",
     darkHex: "#0a0a0a",
+    species: "bonsai",
+    speciesLabel: "Bonsai",
   },
 ];
+
+export function getPlantSpeciesForColor(colorHex: string): {
+  species: PlantSpecies;
+  speciesLabel: string;
+} {
+  const found = ACCENT_PALETTE.find(
+    (c) => c.hex.toLowerCase() === colorHex.toLowerCase()
+  );
+  return {
+    species: found?.species || "fern",
+    speciesLabel: found?.speciesLabel || "Fern",
+  };
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "");

@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { ACCENT_PALETTE, Category } from "@/types/tracker";
+import { ACCENT_PALETTE, Category, getPlantSpeciesForColor } from "@/types/tracker";
+import PlantIllustration from "@/components/PlantIllustration";
 import {
   createCategory,
   deleteCategory,
@@ -159,25 +160,30 @@ export default function TrackersPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex items-center gap-1.5">
-            {ACCENT_PALETTE.map((opt) => (
-              <button
-                key={opt.hex}
-                type="button"
-                onClick={() => setColor(opt.hex)}
-                title={opt.name}
-                className={`w-5 h-5 rounded-[4px] border transition-transform active:scale-95 cursor-pointer flex items-center justify-center ${
-                  color === opt.hex
-                    ? "border-[#171717] scale-110"
-                    : "border-black/15"
-                }`}
-                style={{ backgroundColor: opt.hex }}
-              >
-                {color === opt.hex && (
-                  <Check className="w-3 h-3 text-white stroke-[3]" />
-                )}
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              {ACCENT_PALETTE.map((opt) => (
+                <button
+                  key={opt.hex}
+                  type="button"
+                  onClick={() => setColor(opt.hex)}
+                  title={`${opt.name} · ${opt.speciesLabel}`}
+                  className={`w-5 h-5 rounded-[4px] border transition-transform active:scale-95 cursor-pointer flex items-center justify-center ${
+                    color === opt.hex
+                      ? "border-[#171717] scale-110"
+                      : "border-black/15"
+                  }`}
+                  style={{ backgroundColor: opt.hex }}
+                >
+                  {color === opt.hex && (
+                    <Check className="w-3 h-3 text-white stroke-[3]" />
+                  )}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] font-mono text-[#737373]">
+              {getPlantSpeciesForColor(color).speciesLabel}
+            </span>
           </div>
 
           <button
@@ -256,22 +262,32 @@ export default function TrackersPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-3 h-3 rounded-[3px] shrink-0"
-                          style={{ backgroundColor: cat.color }}
-                        />
-                        <span className="text-sm font-medium text-[#171717]">
-                          {cat.name}
-                        </span>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <PlantIllustration
+                        colorHex={cat.color}
+                        growth={75}
+                        size={38}
+                      />
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                            style={{ backgroundColor: cat.color }}
+                          />
+                          <span className="text-sm font-medium text-[#171717]">
+                            {cat.name}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#737373]">
+                            {getPlantSpeciesForColor(cat.color).speciesLabel}
+                          </span>
+                        </div>
+                        {cat.description && (
+                          <p className="text-xs text-[#737373] truncate">
+                            {cat.description}
+                          </p>
+                        )}
                       </div>
-                      {cat.description && (
-                        <p className="text-xs text-[#737373]">
-                          {cat.description}
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
