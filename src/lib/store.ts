@@ -16,11 +16,11 @@ import {
 } from "@/types/tracker";
 
 function localCategoriesKey(uid: string) {
-  return `studystreak_categories_${uid}`;
+  return `studystreak_v2_categories_${uid}`;
 }
 
 function localLogsKey(uid: string) {
-  return `studystreak_logs_${uid}`;
+  return `studystreak_v2_logs_${uid}`;
 }
 
 export function slugify(name: string): string {
@@ -49,12 +49,19 @@ export async function loadCategories(uid: string): Promise<Category[]> {
     const q = query(colRef, orderBy("createdAt", "asc"));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<Category, "id">),
-      }));
+      return snap.docs.map((d) => {
+        const data = d.data() as Partial<Category>;
+        return {
+          id: d.id,
+          name: data.name || "Activity",
+          slug: data.slug || slugify(data.name || "activity"),
+          description: data.description || "",
+          color: data.color || "#2da44e",
+          createdAt: data.createdAt || Date.now(),
+        };
+      });
     }
-    // Seed starter categories for new user
+
     const seeded: Category[] = [];
     const baseTime = Date.now();
     for (let i = 0; i < DEFAULT_CATEGORIES.length; i++) {
@@ -68,9 +75,8 @@ export async function loadCategories(uid: string): Promise<Category[]> {
       await setDoc(doc(db, "users", uid, "categories", id), {
         name: cat.name,
         slug: cat.slug,
+        description: cat.description,
         color: cat.color,
-        keywords: cat.keywords,
-        pointsPerHour: cat.pointsPerHour,
         createdAt: cat.createdAt,
       });
       seeded.push(cat);
@@ -78,7 +84,6 @@ export async function loadCategories(uid: string): Promise<Category[]> {
     return seeded;
   }
 
-  // Local fallback
   try {
     const raw = localStorage.getItem(localCategoriesKey(uid));
     if (raw) {
@@ -102,26 +107,19 @@ export async function createCategory(
   uid: string,
   input: {
     name: string;
+    description: string;
     color: string;
-    keywords: string[];
-    pointsPerHour: number;
   }
 ): Promise<Category> {
   const cleanName = input.name.trim().slice(0, 50);
-  const cleanKeywords = Array.from(
-    new Set(
-      [cleanName.toLowerCase(), ...input.keywords.map((k) => k.trim().toLowerCase())]
-        .filter(Boolean)
-    )
-  ).slice(0, 30);
+  const cleanDesc = input.description.trim().slice(0, 180);
 
   const cat: Category = {
     id: generateId("cat"),
     name: cleanName,
     slug: slugify(cleanName),
+    description: cleanDesc,
     color: input.color,
-    keywords: cleanKeywords,
-    pointsPerHour: Math.max(0.1, Math.min(100, Number(input.pointsPerHour) || 1)),
     createdAt: Date.now(),
   };
 
@@ -129,9 +127,8 @@ export async function createCategory(
     await setDoc(doc(db, "users", uid, "categories", cat.id), {
       name: cat.name,
       slug: cat.slug,
+      description: cat.description,
       color: cat.color,
-      keywords: cat.keywords,
-      pointsPerHour: cat.pointsPerHour,
       createdAt: cat.createdAt,
     });
   } else {
@@ -147,24 +144,18 @@ export async function createCategory(
 export async function updateCategory(
   uid: string,
   categoryId: string,
-  patch: Partial<Pick<Category, "name" | "color" | "keywords" | "pointsPerHour">>
+  patch: Partial<Pick<Category, "name" | "description" | "color">>
 ): Promise<void> {
   const cleanPatch: Record<string, unknown> = {};
   if (patch.name !== undefined) {
     cleanPatch.name = patch.name.trim().slice(0, 50);
     cleanPatch.slug = slugify(patch.name);
   }
-  if (patch.color !== undefined) cleanPatch.color = patch.color;
-  if (patch.keywords !== undefined) {
-    cleanPatch.keywords = Array.from(
-      new Set(patch.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))
-    ).slice(0, 30);
+  if (patch.description !== undefined) {
+    cleanPatch.description = patch.description.trim().slice(0, 180);
   }
-  if (patch.pointsPerHour !== undefined) {
-    cleanPatch.pointsPerHour = Math.max(
-      0.1,
-      Math.min(100, Number(patch.pointsPerHour) || 1)
-    );
+  if (patch.color !== undefined) {
+    cleanPatch.color = patch.color;
   }
 
   if (isFirebaseConfigured) {
@@ -198,10 +189,18 @@ export async function loadLogs(uid: string): Promise<ActivityLog[]> {
     const colRef = collection(db, "users", uid, "logs");
     const q = query(colRef, orderBy("createdAt", "desc"));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
-      id: d.id,
-      ...(d.data() as Omit<ActivityLog, "id">),
-    }));
+    return snap.docs.map((d) => {
+      const data = d.data() as Partial<ActivityLog> & { title?: string };
+      return {
+        id: d.id,
+        categoryId: data.categoryId || "cat_study",
+        categoryName: data.categoryName || "Study",
+        text: data.text || data.title || "",
+        date: data.date || "",
+        source: data.source === "voice" ? "voice" : "text",
+        createdAt: data.createdAt || Date.now(),
+      };
+    });
   }
 
   try {
@@ -218,49 +217,41 @@ export async function loadLogs(uid: string): Promise<ActivityLog[]> {
   return [];
 }
 
-export async function createLog(
+export async function createLogsBatch(
   uid: string,
-  input: Omit<ActivityLog, "id" | "createdAt">
-): Promise<ActivityLog> {
-  const durationHours = Math.max(
-    0.05,
-    Math.min(24, Math.round(input.durationHours * 100) / 100)
-  );
-  const points = Math.max(
-    0.05,
-    Math.min(2400, Math.round(input.points * 100) / 100)
-  );
-
-  const log: ActivityLog = {
+  inputs: Omit<ActivityLog, "id" | "createdAt">[]
+): Promise<ActivityLog[]> {
+  const baseTime = Date.now();
+  const created: ActivityLog[] = inputs.map((input, idx) => ({
     id: generateId("log"),
     categoryId: input.categoryId,
     categoryName: input.categoryName.trim().slice(0, 50),
-    title: input.title.trim().slice(0, 140),
-    rawTranscript: input.rawTranscript.trim().slice(0, 500),
-    durationHours,
-    points,
+    text: input.text.trim().slice(0, 300),
     date: input.date,
     source: input.source,
-    createdAt: Date.now(),
-  };
+    createdAt: baseTime + idx,
+  }));
 
   if (isFirebaseConfigured) {
-    await setDoc(doc(db, "users", uid, "logs", log.id), {
-      categoryId: log.categoryId,
-      categoryName: log.categoryName,
-      title: log.title,
-      rawTranscript: log.rawTranscript,
-      durationHours: log.durationHours,
-      points: log.points,
-      date: log.date,
-      source: log.source,
-      createdAt: log.createdAt,
-    });
+    for (const log of created) {
+      await setDoc(doc(db, "users", uid, "logs", log.id), {
+        categoryId: log.categoryId,
+        categoryName: log.categoryName,
+        text: log.text,
+        date: log.date,
+        source: log.source,
+        createdAt: log.createdAt,
+      });
+    }
   } else {
     const existing = await loadLogs(uid);
-    localStorage.setItem(localLogsKey(uid), JSON.stringify([log, ...existing]));
+    localStorage.setItem(
+      localLogsKey(uid),
+      JSON.stringify([...created.reverse(), ...existing])
+    );
   }
-  return log;
+
+  return created;
 }
 
 export async function deleteLog(uid: string, logId: string): Promise<void> {

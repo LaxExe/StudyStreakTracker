@@ -10,7 +10,7 @@ rules_version = '2';
 // Collection: /users/{uid}
 // Document ID: Firebase Auth UID
 // Fields:
-//   - email: string | null (optional; if string, 0..254 chars) - User email (PII, owner-only)
+//   - email: string | null (required; if string, 0..254 chars) - User email (PII, owner-only)
 //   - username: string (required, 1..40 chars) - Display username
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
 //   - updatedAt: number (required, > 0) - Epoch timestamp (ms)
@@ -20,22 +20,18 @@ rules_version = '2';
 // Fields:
 //   - name: string (required, 1..50 chars) - Category display name
 //   - slug: string (required, 1..60 chars) - URL/lookup-friendly slug
+//   - description: string (required, 0..180 chars) - Category description for LLM categorization
 //   - color: string (required, 4..9 chars, hex color regex) - Category hex color
-//   - keywords: list (required, size <= 30) - Matching keywords for voice/text parsing
-//   - pointsPerHour: number (required, > 0 && <= 100) - Points earned per hour
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
 //
 // Subcollection: /users/{uid}/logs/{logId}
-// Document ID: Study log ID
+// Document ID: Activity highlight log ID
 // Fields:
 //   - categoryId: string (required, 1..100 chars) - Reference to category ID
 //   - categoryName: string (required, 1..50 chars) - Denormalized category name
-//   - title: string (required, 1..140 chars) - Short summary of study session
-//   - rawTranscript: string (required, 0..500 chars) - Original voice/text transcript
-//   - durationHours: number (required, > 0 && <= 24) - Session duration in hours
-//   - points: number (required, > 0 && <= 2400) - Calculated points for the session
+//   - text: string (required, 1..300 chars) - Daily highlight text
 //   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
-//   - source: string (required, in ['voice', 'text', 'manual']) - Input source
+//   - source: string (required, in ['voice', 'text']) - Input source
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
 //
 // ===============================================================
@@ -84,28 +80,22 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
-    // Validate that a required field is a string within [minLen, maxLen]
+    // Validate that a field is a string within [minLen, maxLen]
     function isValidString(value, minLen, maxLen) {
       return value is string &&
              value.size() >= minLen &&
              value.size() <= maxLen;
     }
 
-    // Validate optional nullable email string (max 254 chars)
-    function isValidOptionalEmail(data) {
-      return !('email' in data) ||
-             data.email == null ||
-             (data.email is string && data.email.size() <= 254);
+    // Validate nullable email string (null or string up to 254 chars)
+    function isValidNullableEmail(value) {
+      return value == null ||
+             (value is string && value.size() <= 254);
     }
 
     // Validate positive number (> 0)
     function isPositiveNumber(value) {
       return value is number && value > 0;
-    }
-
-    // Validate number within (0, maxVal]
-    function isPositiveNumberUpTo(value, maxVal) {
-      return value is number && value > 0 && value <= maxVal;
     }
 
     // Validate hex color string (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA)
@@ -123,32 +113,26 @@ service cloud.firestore {
              dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
-    // Validate list with max size bound
-    function isValidList(listVal, maxSize) {
-      return listVal is list && listVal.size() <= maxSize;
-    }
-
     // ===============================================================
     // Domain Validators (Used in BOTH create and update rules)
     // ===============================================================
 
     function isValidUser(data) {
       return hasOnlyAllowedFields(['email', 'username', 'createdAt', 'updatedAt']) &&
-             hasRequiredFields(['username', 'createdAt', 'updatedAt']) &&
-             isValidOptionalEmail(data) &&
+             hasRequiredFields(['email', 'username', 'createdAt', 'updatedAt']) &&
+             isValidNullableEmail(data.email) &&
              isValidString(data.username, 1, 40) &&
              isPositiveNumber(data.createdAt) &&
              isPositiveNumber(data.updatedAt);
     }
 
     function isValidCategory(data) {
-      return hasOnlyAllowedFields(['name', 'slug', 'color', 'keywords', 'pointsPerHour', 'createdAt']) &&
-             hasRequiredFields(['name', 'slug', 'color', 'keywords', 'pointsPerHour', 'createdAt']) &&
+      return hasOnlyAllowedFields(['name', 'slug', 'description', 'color', 'createdAt']) &&
+             hasRequiredFields(['name', 'slug', 'description', 'color', 'createdAt']) &&
              isValidString(data.name, 1, 50) &&
              isValidString(data.slug, 1, 60) &&
+             isValidString(data.description, 0, 180) &&
              isValidHexColor(data.color) &&
-             isValidList(data.keywords, 30) &&
-             isPositiveNumberUpTo(data.pointsPerHour, 100) &&
              isPositiveNumber(data.createdAt);
     }
 
@@ -156,10 +140,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields([
                'categoryId',
                'categoryName',
-               'title',
-               'rawTranscript',
-               'durationHours',
-               'points',
+               'text',
                'date',
                'source',
                'createdAt'
@@ -167,22 +148,16 @@ service cloud.firestore {
              hasRequiredFields([
                'categoryId',
                'categoryName',
-               'title',
-               'rawTranscript',
-               'durationHours',
-               'points',
+               'text',
                'date',
                'source',
                'createdAt'
              ]) &&
              isValidString(data.categoryId, 1, 100) &&
              isValidString(data.categoryName, 1, 50) &&
-             isValidString(data.title, 1, 140) &&
-             isValidString(data.rawTranscript, 0, 500) &&
-             isPositiveNumberUpTo(data.durationHours, 24) &&
-             isPositiveNumberUpTo(data.points, 2400) &&
+             isValidString(data.text, 1, 300) &&
              isValidCalendarDate(data.date) &&
-             data.source in ['voice', 'text', 'manual'] &&
+             data.source in ['voice', 'text'] &&
              isPositiveNumber(data.createdAt);
     }
 
@@ -202,7 +177,7 @@ service cloud.firestore {
                        isValidUser(request.resource.data);
       allow delete: if isOwner(uid);
 
-      // User's study categories subcollection
+      // User's activity categories subcollection
       match /categories/{categoryId} {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid) &&
@@ -213,7 +188,7 @@ service cloud.firestore {
         allow delete: if isOwner(uid);
       }
 
-      // User's study logs subcollection
+      // User's daily highlight logs subcollection
       match /logs/{logId} {
         allow read: if isOwner(uid);
         allow create: if isOwner(uid) &&

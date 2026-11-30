@@ -32,27 +32,30 @@ StudyStreakTracker/
 │       └── ci.yml                 # Typecheck + build verification on PRs
 ├── src/
 │   ├── app/
-│   │   ├── layout.tsx             # Root layout, AuthProvider, Navbar, Footer
-│   │   ├── globals.css            # Tailwind v4 tokens, GitHub green ramp, animations
-│   │   ├── page.tsx               # Landing page (redirects signed-in users to /dashboard)
-│   │   ├── login/page.tsx         # Sign-in / Sign-up (Email/Password + Google)
-│   │   ├── dashboard/page.tsx     # Voice logger, category filters, stats, heatmap, timeline
-│   │   └── trackers/page.tsx      # Custom activity tracker CRUD & voice keywords
+│   │   ├── api/ai/
+│   │   │   ├── categorize/route.ts # Gemini LLM highlight auto-categorization
+│   │   │   └── voice/route.ts      # Gemini multimodal audio transcription + categorization
+│   │   ├── layout.tsx              # Root layout, AuthProvider, Navbar, Footer
+│   │   ├── globals.css             # Tailwind v4 tokens, GitHub green ramp, animations
+│   │   ├── page.tsx                # Landing page (redirects signed-in users to /dashboard)
+│   │   ├── login/page.tsx          # Sign-in / Sign-up (Email/Password + Google)
+│   │   ├── dashboard/page.tsx      # Streak banner, Daily Highlights card, monthly wall, day detail
+│   │   └── trackers/page.tsx       # Custom activity tracker CRUD (name, description, color)
 │   ├── components/
-│   │   ├── Navbar.tsx             # Sticky header + mobile bottom dock
-│   │   ├── Footer.tsx             # Hairline footer
-│   │   ├── VoiceLogger.tsx        # Web Speech API + natural-language + manual log entry
-│   │   ├── ContributionGraph.tsx  # 52-week GitHub-style contribution wall
-│   │   └── ActivityTimeline.tsx   # Grouped vertical contribution activity feed
+│   │   ├── Navbar.tsx              # Sticky header + mobile bottom dock
+│   │   ├── Footer.tsx              # Hairline footer
+│   │   ├── StreakBanner.tsx        # Duolingo-style streak motivation + 7-day checkmarks
+│   │   ├── DailyHighlightsCard.tsx # 3–5 daily highlights card + LLM voice recorder
+│   │   ├── MonthlyContributionWall.tsx # Monthly calendar wall (default) + Year toggle
+│   │   └── DayDetailPanel.tsx      # Click-a-day list of all highlights for that date
 │   ├── context/
-│   │   └── AuthContext.tsx        # Firebase Auth state + local-storage fallback
+│   │   └── AuthContext.tsx         # Firebase Auth state + local-storage fallback
 │   ├── lib/
-│   │   ├── firebase.ts            # Firebase client SDK initialization
-│   │   ├── store.ts               # Cloud Firestore CRUD + local fallback
-│   │   ├── voiceParser.ts         # Duration, date, title, and category keyword parser
-│   │   └── stats.ts               # 52-week grid builder and streak calculations
+│   │   ├── firebase.ts             # Firebase client SDK initialization
+│   │   ├── store.ts                # Cloud Firestore CRUD + local fallback
+│   │   └── stats.ts                # Monthly/yearly grid builders and streak calculations
 │   └── types/
-│       └── tracker.ts             # Shared interfaces, color ramps, starter categories
+│       └── tracker.ts              # Shared interfaces, color ramps, starter categories
 ├── firestore.rules                # Strict per-user Firestore Security Rules
 ├── firestore.indexes.json         # Composite indexes for Firestore queries
 ├── firebase.json                  # Firebase project service configuration
@@ -65,12 +68,13 @@ StudyStreakTracker/
 ## 4. Firebase Auth & Cloud Firestore Conventions
 - **Data Model**:
   - `users/{uid}` — user profile (`email`, `username`, `createdAt`, `updatedAt`)
-  - `users/{uid}/categories/{categoryId}` — activity trackers (`name`, `slug`, `color`, `keywords`, `pointsPerHour`, `createdAt`)
-  - `users/{uid}/logs/{logId}` — activity logs (`categoryId`, `categoryName`, `title`, `rawTranscript`, `durationHours`, `points`, `date`, `source`, `createdAt`)
+  - `users/{uid}/categories/{categoryId}` — activity trackers (`name`, `slug`, `description`, `color`, `createdAt`)
+  - `users/{uid}/logs/{logId}` — daily highlight logs (`categoryId`, `categoryName`, `text`, `date`, `source`, `createdAt`)
 - **Security Rules**:
   - All documents are strictly owner-scoped (`request.auth != null && request.auth.uid == uid`) with `hasOnly`/`hasAll` schema validation and immutable `createdAt`.
   - Any schema change in `src/types/tracker.ts` or `src/lib/store.ts` **must** be mirrored in `firestore.rules` in the same PR.
 - **Environment Variables**:
+  - Required for AI voice & categorization: `GEMINI_API_KEY` (server-side only, never exposed to client).
   - Required for live Firebase mode: `NEXT_PUBLIC_FIREBASE_API_KEY`, `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`, `NEXT_PUBLIC_FIREBASE_PROJECT_ID`, `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`, `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`, `NEXT_PUBLIC_FIREBASE_APP_ID`.
   - Local fallback mode remains functional when env vars are unset so CI builds and local previews never break.
 
