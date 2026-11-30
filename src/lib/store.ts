@@ -34,6 +34,12 @@ export function slugify(name: string): string {
   );
 }
 
+function clampWeight(w: number | undefined): number {
+  const n = Math.round(Number(w));
+  if (!Number.isFinite(n)) return 5;
+  return Math.max(1, Math.min(10, n));
+}
+
 function generateId(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -196,6 +202,7 @@ export async function loadLogs(uid: string): Promise<ActivityLog[]> {
         categoryId: data.categoryId || "cat_study",
         categoryName: data.categoryName || "Study",
         text: data.text || data.title || "",
+        weight: clampWeight(data.weight),
         date: data.date || "",
         source: data.source === "voice" ? "voice" : "text",
         createdAt: data.createdAt || Date.now(),
@@ -206,9 +213,20 @@ export async function loadLogs(uid: string): Promise<ActivityLog[]> {
   try {
     const raw = localStorage.getItem(localLogsKey(uid));
     if (raw) {
-      const parsed = JSON.parse(raw) as ActivityLog[];
+      const parsed = JSON.parse(raw) as Partial<ActivityLog>[];
       if (Array.isArray(parsed)) {
-        return parsed.sort((a, b) => b.createdAt - a.createdAt);
+        return parsed
+          .map((l) => ({
+            id: l.id || generateId("log"),
+            categoryId: l.categoryId || "cat_study",
+            categoryName: l.categoryName || "Study",
+            text: l.text || "",
+            weight: clampWeight(l.weight),
+            date: l.date || "",
+            source: (l.source === "voice" ? "voice" : "text") as "voice" | "text",
+            createdAt: l.createdAt || Date.now(),
+          }))
+          .sort((a, b) => b.createdAt - a.createdAt);
       }
     }
   } catch {
@@ -227,6 +245,7 @@ export async function createLogsBatch(
     categoryId: input.categoryId,
     categoryName: input.categoryName.trim().slice(0, 50),
     text: input.text.trim().slice(0, 300),
+    weight: clampWeight(input.weight),
     date: input.date,
     source: input.source,
     createdAt: baseTime + idx,
@@ -238,6 +257,7 @@ export async function createLogsBatch(
         categoryId: log.categoryId,
         categoryName: log.categoryName,
         text: log.text,
+        weight: log.weight,
         date: log.date,
         source: log.source,
         createdAt: log.createdAt,
@@ -252,6 +272,36 @@ export async function createLogsBatch(
   }
 
   return created;
+}
+
+export async function updateLog(
+  uid: string,
+  logId: string,
+  patch: Partial<Pick<ActivityLog, "text" | "categoryId" | "categoryName" | "weight">>
+): Promise<void> {
+  const cleanPatch: Record<string, unknown> = {};
+  if (patch.text !== undefined) {
+    cleanPatch.text = patch.text.trim().slice(0, 300);
+  }
+  if (patch.categoryId !== undefined) {
+    cleanPatch.categoryId = patch.categoryId;
+  }
+  if (patch.categoryName !== undefined) {
+    cleanPatch.categoryName = patch.categoryName.trim().slice(0, 50);
+  }
+  if (patch.weight !== undefined) {
+    cleanPatch.weight = clampWeight(patch.weight);
+  }
+
+  if (isFirebaseConfigured) {
+    await updateDoc(doc(db, "users", uid, "logs", logId), cleanPatch);
+  } else {
+    const existing = await loadLogs(uid);
+    const updated = existing.map((l) =>
+      l.id === logId ? { ...l, ...cleanPatch } : l
+    );
+    localStorage.setItem(localLogsKey(uid), JSON.stringify(updated));
+  }
 }
 
 export async function deleteLog(uid: string, logId: string): Promise<void> {

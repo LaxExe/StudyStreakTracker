@@ -14,6 +14,7 @@ export interface ActivityLog {
   categoryId: string;
   categoryName: string;
   text: string;
+  weight: number; // 1..10
   date: string; // YYYY-MM-DD (local date)
   source: LogSource;
   createdAt: number;

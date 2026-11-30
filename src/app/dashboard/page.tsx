@@ -10,6 +10,7 @@ import {
   deleteLog,
   loadCategories,
   loadLogs,
+  updateLog,
 } from "@/lib/store";
 import { computeStreakStats, toLocalDateString } from "@/lib/stats";
 import StreakBanner from "@/components/StreakBanner";
@@ -95,6 +96,7 @@ export default function DashboardPage() {
       text: string;
       categoryId: string;
       categoryName: string;
+      weight: number;
       source: "voice" | "text";
     }[]
   ) => {
@@ -108,6 +110,19 @@ export default function DashboardPage() {
     );
     setLogs((prev) => [...created.reverse(), ...prev]);
     setSelectedDate(todayStr);
+  };
+
+  const handleUpdateLog = async (
+    logId: string,
+    patch: Partial<
+      Pick<ActivityLog, "text" | "categoryId" | "categoryName" | "weight">
+    >
+  ) => {
+    if (!user) return;
+    setLogs((prev) =>
+      prev.map((l) => (l.id === logId ? { ...l, ...patch } : l))
+    );
+    await updateLog(user.uid, logId, patch);
   };
 
   const handleDeleteLog = async (logId: string) => {
@@ -126,8 +141,8 @@ export default function DashboardPage() {
 
   return (
     <div className="py-5 space-y-4 animate-fadeIn">
-      {/* Slim Streak Strip */}
-      <StreakBanner stats={stats} />
+      {/* Weight-Shaded Streak Strip */}
+      <StreakBanner stats={stats} activeCategory={activeCategory} />
 
       {/* Compact Filter Bar */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -177,13 +192,15 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* Main 2-Column Workspace: Left = Today + Selected Day, Right = Monthly Grid */}
+      {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-5 space-y-4">
           <DailyHighlightsCard
             categories={categories}
             todayLogs={todayLogs}
             onSaveLogs={handleSaveLogs}
+            onUpdateLog={handleUpdateLog}
+            onDeleteLog={handleDeleteLog}
           />
 
           {!loadingData && (
@@ -191,6 +208,7 @@ export default function DashboardPage() {
               selectedDate={selectedDate}
               logs={filteredLogs}
               categories={categories}
+              onUpdateLog={handleUpdateLog}
               onDeleteLog={handleDeleteLog}
             />
           )}

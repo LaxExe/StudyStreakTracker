@@ -13,6 +13,7 @@ interface VoiceHighlightItem {
   text: string;
   categoryId: string;
   categoryName: string;
+  weight: number;
 }
 
 export async function POST(req: NextRequest) {
@@ -57,9 +58,9 @@ export async function POST(req: NextRequest) {
       generationConfig: {
         responseMimeType: "application/json",
       },
-      systemInstruction: `Transcribe the user's audio into 1 to 5 concise highlight items and assign each to the single best-matching categoryId from the provided list.
+      systemInstruction: `Transcribe the user's audio into 1 to 5 concise highlight items, assign each to the single best-matching categoryId from the provided list, and estimate an effort/impact weight integer from 1 to 10 (1 = very light/quick, 5 = solid normal effort, 10 = intense/major effort).
 Return ONLY valid JSON:
-{"items":[{"text":"...","categoryId":"...","categoryName":"..."}]}
+{"items":[{"text":"...","categoryId":"...","categoryName":"...","weight":5}]}
 Never invent category IDs.`,
     });
 
@@ -82,7 +83,7 @@ Never invent category IDs.`,
     ]);
 
     const parsed = JSON.parse(result.response.text()) as {
-      items?: VoiceHighlightItem[];
+      items?: Partial<VoiceHighlightItem>[];
     };
 
     const validMap = new Map(categories.map((c) => [c.id, c]));
@@ -99,10 +100,12 @@ Never invent category IDs.`,
               c.name.toLowerCase() === item.categoryName?.trim().toLowerCase()
           ) ||
           fallback;
+        const w = Math.round(Number(item.weight));
         return {
-          text: item.text.trim(),
+          text: (item.text || "").trim(),
           categoryId: matched.id,
           categoryName: matched.name,
+          weight: Number.isFinite(w) ? Math.max(1, Math.min(10, w)) : 5,
         };
       });
 
