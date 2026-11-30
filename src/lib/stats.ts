@@ -260,26 +260,36 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
 
 export interface PlantState {
   growth: number; // 0..100
-  stage: "seed" | "sprout" | "growing" | "thriving" | "bloom";
+  stage: "seed" | "sprout" | "growing" | "thriving" | "bloom" | "dead";
+  dead: boolean;
+  generation: number; // increments when regrowing a new plant after death
+  daysAlive: number;
   loggedToday: boolean;
   shrinking: boolean;
   consecutiveMissed: number;
+  daysUntilDeath: number; // 4 - consecutiveMissed (0 when dead)
 }
 
 /**
- * Computes a plant's live growth (0..100) from its category's daily logs:
- * - Each day logged grows the plant (+6 to +16 based on that day's average weight 1..10).
- * - Each missed day after the first log shrinks the plant (-6 per missed day, floored at 8).
- * - Today is never penalized before the day ends.
+ * Computes a plant's live lifecycle from its category's daily logs:
+ * - Each logged day grows the plant slightly bigger (+6 to +16 based on day avg weight).
+ * - Missing 1..3 consecutive days shrinks it slightly (-5/day).
+ * - Missing 4 consecutive days kills the plant (dead = true, growth = 0).
+ * - Logging again after a plant dies plants a brand-new seed (generation + 1).
+ * - Today is never counted as missed before the day ends.
  */
 export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
   if (categoryLogs.length === 0) {
     return {
       growth: 0,
       stage: "seed",
+      dead: false,
+      generation: 1,
+      daysAlive: 0,
       loggedToday: false,
       shrinking: false,
       consecutiveMissed: 0,
+      daysUntilDeath: 4,
     };
   }
 
@@ -296,49 +306,79 @@ export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
   const todayStr = toLocalDateString(today);
 
   const firstDate = new Date(`${sortedDates[0]}T00:00:00`);
-  // Cap simulation window to last 45 days for snappy responsiveness
   const windowStart = new Date(today);
-  windowStart.setDate(windowStart.getDate() - 45);
+  windowStart.setDate(windowStart.getDate() - 90);
   const start = firstDate > windowStart ? firstDate : windowStart;
 
-  let growth = 12;
+  let growth = 0;
+  let dead = false;
+  let generation = 1;
+  let daysAlive = 0;
   let consecutiveMissed = 0;
+  let hasStarted = false;
 
   const cursor = new Date(start);
   while (cursor.getTime() <= today.getTime()) {
     const ds = toLocalDateString(cursor);
     const dayLogs = byDate.get(ds);
+
     if (dayLogs && dayLogs.length > 0) {
       const avg = computeDayAverage(dayLogs);
-      // 1/10 -> +6, 5/10 -> +11, 10/10 -> +18
-      const gain = Math.round(5 + avg * 1.3);
-      growth = Math.min(100, growth + gain);
-      consecutiveMissed = 0;
-    } else if (ds !== todayStr) {
-      growth = Math.max(8, growth - 6);
+      if (!hasStarted) {
+        hasStarted = true;
+        growth = Math.min(100, Math.round(14 + avg * 1.4));
+        daysAlive = 1;
+        consecutiveMissed = 0;
+        dead = false;
+      } else if (dead) {
+        // Regrow a brand-new plant!
+        dead = false;
+        generation += 1;
+        growth = Math.min(100, Math.round(14 + avg * 1.4));
+        daysAlive = 1;
+        consecutiveMissed = 0;
+      } else {
+        const gain = Math.round(5 + avg * 1.1);
+        growth = Math.min(100, growth + gain);
+        daysAlive += 1;
+        consecutiveMissed = 0;
+      }
+    } else if (hasStarted && ds !== todayStr && !dead) {
       consecutiveMissed += 1;
+      if (consecutiveMissed >= 4) {
+        dead = true;
+        growth = 0;
+      } else {
+        growth = Math.max(10, growth - 5);
+      }
     }
+
     cursor.setDate(cursor.getDate() + 1);
   }
 
   const loggedToday = byDate.has(todayStr);
-  const stage: PlantState["stage"] =
-    growth <= 10
-      ? "seed"
-      : growth < 35
-      ? "sprout"
-      : growth < 65
-      ? "growing"
-      : growth < 88
-      ? "thriving"
-      : "bloom";
+  const stage: PlantState["stage"] = dead
+    ? "dead"
+    : growth <= 10
+    ? "seed"
+    : growth < 35
+    ? "sprout"
+    : growth < 65
+    ? "growing"
+    : growth < 88
+    ? "thriving"
+    : "bloom";
 
   return {
     growth,
     stage,
+    dead,
+    generation,
+    daysAlive,
     loggedToday,
-    shrinking: !loggedToday && consecutiveMissed > 0,
+    shrinking: !dead && !loggedToday && consecutiveMissed > 0,
     consecutiveMissed,
+    daysUntilDeath: dead ? 0 : Math.max(0, 4 - consecutiveMissed),
   };
 }
 
