@@ -1,7 +1,5 @@
 import { ActivityLog } from "@/types/tracker";
 
-export type IntensityLevel = 0 | 1 | 2 | 3 | 4;
-
 export interface DaySummary {
   date: string; // YYYY-MM-DD
   dayOfMonth: number;
@@ -9,8 +7,7 @@ export interface DaySummary {
   isToday: boolean;
   isFuture: boolean;
   count: number;
-  avgWeight: number;
-  level: IntensityLevel;
+  avgWeight: number; // 0 if empty, else exact average of day's logs (1..10)
   logs: ActivityLog[];
 }
 
@@ -18,14 +15,14 @@ export interface StreakStats {
   currentStreak: number;
   longestStreak: number;
   loggedToday: boolean;
-  todayLevel: IntensityLevel;
+  todayAvgWeight: number;
   todayCount: number;
   activeDaysThisMonth: number;
   weekDays: {
     date: string;
     label: string;
     completed: boolean;
-    level: IntensityLevel;
+    avgWeight: number;
     isToday: boolean;
   }[];
 }
@@ -37,24 +34,10 @@ export function toLocalDateString(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Computes proportional GitHub shade level (0..4) from the day's weighted logs.
- * - Single 1/10..3/10 => Level 1 (lightest green)
- * - 4/10..6/10        => Level 2 (medium-light green)
- * - 7/10..8/10        => Level 3 (rich green)
- * - 9/10..10/10       => Level 4 (deepest green)
- * Multiple logs add a small volume boost (up to +1.5) so a full day of solid work reaches Level 4.
- */
-export function getLevelForLogs(dayLogs: ActivityLog[]): IntensityLevel {
+export function computeDayAverage(dayLogs: ActivityLog[]): number {
   if (dayLogs.length === 0) return 0;
-  const avg =
-    dayLogs.reduce((sum, l) => sum + (l.weight || 5), 0) / dayLogs.length;
-  const volumeBonus = Math.min(1.5, (dayLogs.length - 1) * 0.5);
-  const score = avg + volumeBonus;
-  if (score <= 3.2) return 1;
-  if (score <= 6.2) return 2;
-  if (score <= 8.4) return 3;
-  return 4;
+  const sum = dayLogs.reduce((acc, l) => acc + (l.weight || 5), 0);
+  return Math.round((sum / dayLogs.length) * 10) / 10;
 }
 
 export function buildMonthGrid(
@@ -98,12 +81,7 @@ export function buildMonthGrid(
       cursor.getFullYear() === year && cursor.getMonth() === monthIndex;
     const dayLogs = byDate.get(dateStr) || [];
     const count = dayLogs.length;
-    const avgWeight =
-      count > 0
-        ? Math.round(
-            (dayLogs.reduce((s, l) => s + (l.weight || 5), 0) / count) * 10
-          ) / 10
-        : 0;
+    const avgWeight = computeDayAverage(dayLogs);
 
     if (inCurrentMonth && count > 0) {
       monthTotalLogs += count;
@@ -118,7 +96,6 @@ export function buildMonthGrid(
       isFuture: cursor.getTime() > today.getTime(),
       count,
       avgWeight,
-      level: getLevelForLogs(dayLogs),
       logs: dayLogs,
     });
 
@@ -186,22 +163,14 @@ export function buildYearWeeks(
         monthLabels.push({ label: MONTHS[lastMonth], weekIndex: w });
       }
       const dayLogs = byDate.get(dateStr) || [];
-      const count = dayLogs.length;
-      const avgWeight =
-        count > 0
-          ? Math.round(
-              (dayLogs.reduce((s, l) => s + (l.weight || 5), 0) / count) * 10
-            ) / 10
-          : 0;
       week.push({
         date: dateStr,
         dayOfMonth: cursor.getDate(),
         inCurrentMonth: true,
         isToday: dateStr === todayStr,
         isFuture: cursor.getTime() > today.getTime(),
-        count,
-        avgWeight,
-        level: getLevelForLogs(dayLogs),
+        count: dayLogs.length,
+        avgWeight: computeDayAverage(dayLogs),
         logs: dayLogs,
       });
       cursor.setDate(cursor.getDate() + 1);
@@ -229,7 +198,7 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
   }
 
   const todayLogs = byDate.get(todayStr) || [];
-  const todayLevel = getLevelForLogs(todayLogs);
+  const todayAvgWeight = computeDayAverage(todayLogs);
   const sortedDates = Array.from(byDate.keys()).sort();
 
   let longestStreak = sortedDates.length > 0 ? 1 : 0;
@@ -273,7 +242,7 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
       date: ds,
       label: SHORT_DAYS[d.getDay()],
       completed: dayLogs.length > 0,
-      level: getLevelForLogs(dayLogs),
+      avgWeight: computeDayAverage(dayLogs),
       isToday: offset === 0,
     });
   }
@@ -282,7 +251,7 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
     currentStreak,
     longestStreak,
     loggedToday: todayLogs.length > 0,
-    todayLevel,
+    todayAvgWeight,
     todayCount: todayLogs.length,
     activeDaysThisMonth: activeMonthSet.size,
     weekDays,
@@ -300,7 +269,6 @@ export function formatDateHeading(dateStr: string): string {
     weekday: "short",
     month: "short",
     day: "numeric",
-    year: "numeric",
   });
 
   if (dateStr === todayStr) return `Today · ${formatted}`;

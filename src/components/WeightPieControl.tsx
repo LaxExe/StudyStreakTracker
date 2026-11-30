@@ -1,24 +1,13 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { getRampForColor } from "@/types/tracker";
+import { getColorForScore, isDarkScore } from "@/types/tracker";
 
 interface WeightPieControlProps {
   value: number; // 1..10
   onChange: (weight: number) => void;
   colorHex?: string;
   readOnly?: boolean;
-}
-
-export function getShadeForWeight(
-  weight: number,
-  colorHex = "#2da44e"
-): string {
-  const ramp = getRampForColor(colorHex);
-  if (weight <= 3) return ramp[1];
-  if (weight <= 6) return ramp[2];
-  if (weight <= 8) return ramp[3];
-  return ramp[4];
 }
 
 function PieSvg({
@@ -49,7 +38,7 @@ function PieSvg({
           cy={cy}
           r={r}
           fill={fillColor}
-          stroke="rgba(27,31,35,0.18)"
+          stroke="rgba(27,31,35,0.2)"
           strokeWidth={1}
         />
       </svg>
@@ -97,7 +86,7 @@ export default function WeightPieControl({
 }: WeightPieControlProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const fillColor = getShadeForWeight(value, colorHex);
+  const fillColor = getColorForScore(value, colorHex);
 
   useEffect(() => {
     if (!open) return;
@@ -116,7 +105,7 @@ export default function WeightPieControl({
   if (readOnly) {
     return (
       <span
-        title={`Weight ${value}/10`}
+        title={`${value * 10}%`}
         className="inline-flex items-center gap-1 text-[10px] font-mono text-[#525252]"
       >
         <PieSvg weight={value} size={14} fillColor={fillColor} />
@@ -130,31 +119,31 @@ export default function WeightPieControl({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title="Set weight (1–10)"
-        className="inline-flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] font-mono text-[#171717] bg-[#f6f8fa] hover:bg-[#eef1f4] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+        title={`Weight ${value}/10 (${value * 10}%)`}
+        className="inline-flex items-center gap-1.5 px-1.5 py-1 sm:py-0.5 text-[10px] font-mono text-[#171717] bg-[#f6f8fa] hover:bg-[#eef1f4] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
       >
         <PieSvg weight={value} size={14} fillColor={fillColor} />
         <span>{value}/10</span>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-1.5 z-30 w-52 bg-white border border-[#d8dee4] rounded-[6px] shadow-modal p-3 space-y-2.5 animate-scaleIn">
+        <div className="absolute right-0 top-full mt-1.5 z-40 w-56 max-w-[calc(100vw-2rem)] bg-white border border-[#d8dee4] rounded-[6px] shadow-modal p-3 space-y-2.5 animate-scaleIn">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              <PieSvg weight={value} size={36} fillColor={fillColor} />
+              <PieSvg weight={value} size={38} fillColor={fillColor} />
               <div>
                 <div className="text-sm font-semibold font-mono text-[#171717] leading-none">
                   {value}/10
                 </div>
                 <div className="text-[10px] font-mono text-[#737373] mt-0.5">
-                  weight
+                  {value * 10}%
                 </div>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="text-[10px] font-mono text-[#525252] hover:text-[#171717] px-1.5 py-0.5 bg-[#f6f8fa] border border-[#d8dee4] rounded-[3px] cursor-pointer"
+              className="text-[11px] font-mono text-[#525252] hover:text-[#171717] px-2 py-1 bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] cursor-pointer"
             >
               Done
             </button>
@@ -168,24 +157,33 @@ export default function WeightPieControl({
             value={value}
             onChange={(e) => onChange(Number(e.target.value))}
             aria-label="Weight slider 1 to 10"
-            className="w-full accent-[#2da44e] cursor-pointer h-1.5"
+            style={{ accentColor: fillColor }}
+            className="w-full cursor-pointer h-2"
           />
 
           <div className="grid grid-cols-5 gap-1">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => onChange(n)}
-                className={`py-0.5 text-[10px] font-mono rounded-[3px] border transition-colors cursor-pointer ${
-                  value === n
-                    ? "bg-[#171717] text-white border-[#171717]"
-                    : "bg-[#fafafa] text-[#525252] hover:bg-[#f0f2f4] border-[#ebebeb]"
-                }`}
-              >
-                {n}
-              </button>
-            ))}
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
+              const stepColor = getColorForScore(n, colorHex);
+              const dark = isDarkScore(n);
+              const selected = value === n;
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => onChange(n)}
+                  style={{ backgroundColor: stepColor }}
+                  className={`py-1 text-[10px] font-mono rounded-[3px] transition-all active:scale-95 cursor-pointer ${
+                    dark ? "text-white font-semibold" : "text-[#171717]"
+                  } ${
+                    selected
+                      ? "ring-2 ring-[#171717] ring-offset-1"
+                      : "border border-black/10 hover:opacity-90"
+                  }`}
+                >
+                  {n}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
