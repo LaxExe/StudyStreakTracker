@@ -1,5 +1,11 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from "firebase/app";
-import { getFirestore, Firestore } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Firestore,
+} from "firebase/firestore";
 import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
 
 const firebaseConfig = {
@@ -30,7 +36,24 @@ export const isFirebaseConfigured = Boolean(
 
 const app: FirebaseApp =
   getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const db: Firestore = getFirestore(app);
+
+function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
+  if (typeof window === "undefined") {
+    return getFirestore(firebaseApp);
+  }
+  try {
+    return initializeFirestore(firebaseApp, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+  } catch {
+    // Already initialized (e.g. Fast Refresh) or IndexedDB unavailable
+    return getFirestore(firebaseApp);
+  }
+}
+
+const db: Firestore = createFirestoreInstance(app);
 const auth: Auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 

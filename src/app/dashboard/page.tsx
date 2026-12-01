@@ -1,14 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { ActivityLog, Category } from "@/types/tracker";
 import {
   createLogsBatch,
   deleteLog,
-  loadCategories,
-  loadLogs,
+  subscribeCategories,
+  subscribeLogs,
   updateLog,
 } from "@/lib/store";
 import { computeStreakStats, toLocalDateString } from "@/lib/stats";
@@ -38,26 +38,46 @@ export default function DashboardPage() {
     }
   }, [authLoading, user, router]);
 
-  const refreshData = useCallback(async () => {
+  useEffect(() => {
     if (!user) return;
     setLoadingData(true);
-    try {
-      const [cats, loadedLogs] = await Promise.all([
-        loadCategories(user.uid),
-        loadLogs(user.uid),
-      ]);
-      setCategories(cats);
-      setLogs(loadedLogs);
-    } finally {
-      setLoadingData(false);
-    }
-  }, [user]);
+    let catsReady = false;
+    let logsReady = false;
+    const checkDone = () => {
+      if (catsReady && logsReady) setLoadingData(false);
+    };
 
-  useEffect(() => {
-    if (user) {
-      void refreshData();
-    }
-  }, [user, refreshData]);
+    const unsubCats = subscribeCategories(
+      user.uid,
+      (cats) => {
+        setCategories(cats);
+        catsReady = true;
+        checkDone();
+      },
+      () => {
+        catsReady = true;
+        checkDone();
+      }
+    );
+
+    const unsubLogs = subscribeLogs(
+      user.uid,
+      (loadedLogs) => {
+        setLogs(loadedLogs);
+        logsReady = true;
+        checkDone();
+      },
+      () => {
+        logsReady = true;
+        checkDone();
+      }
+    );
+
+    return () => {
+      unsubCats();
+      unsubLogs();
+    };
+  }, [user]);
 
   const todayStr = useMemo(() => toLocalDateString(), []);
 
@@ -100,14 +120,13 @@ export default function DashboardPage() {
     }[]
   ) => {
     if (!user) return;
-    const created = await createLogsBatch(
+    await createLogsBatch(
       user.uid,
       items.map((item) => ({
         ...item,
         date: todayStr,
       }))
     );
-    setLogs((prev) => [...created.reverse(), ...prev]);
     setSelectedDate(todayStr);
   };
 
@@ -118,15 +137,11 @@ export default function DashboardPage() {
     >
   ) => {
     if (!user) return;
-    setLogs((prev) =>
-      prev.map((l) => (l.id === logId ? { ...l, ...patch } : l))
-    );
     await updateLog(user.uid, logId, patch);
   };
 
   const handleDeleteLog = async (logId: string) => {
     if (!user) return;
-    setLogs((prev) => prev.filter((l) => l.id !== logId));
     await deleteLog(user.uid, logId);
   };
 

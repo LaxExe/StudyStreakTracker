@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { ACCENT_PALETTE, Category, getPlantSpeciesForColor } from "@/types/tracker";
@@ -8,7 +8,7 @@ import PlantIllustration from "@/components/PlantIllustration";
 import {
   createCategory,
   deleteCategory,
-  loadCategories,
+  subscribeCategories,
   updateCategory,
 } from "@/lib/store";
 import { Plus, Trash2, Check, Pencil, X } from "lucide-react";
@@ -36,34 +36,32 @@ export default function TrackersPage() {
     }
   }, [authLoading, user, router]);
 
-  const fetchCategories = useCallback(async () => {
+  useEffect(() => {
     if (!user) return;
     setLoading(true);
-    try {
-      const cats = await loadCategories(user.uid);
-      setCategories(cats);
-    } finally {
-      setLoading(false);
-    }
+    const unsub = subscribeCategories(
+      user.uid,
+      (cats) => {
+        setCategories(cats);
+        setLoading(false);
+      },
+      () => {
+        setLoading(false);
+      }
+    );
+    return () => unsub();
   }, [user]);
-
-  useEffect(() => {
-    if (user) {
-      void fetchCategories();
-    }
-  }, [user, fetchCategories]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !name.trim()) return;
     setSaving(true);
     try {
-      const created = await createCategory(user.uid, {
+      await createCategory(user.uid, {
         name: name.trim(),
         description: description.trim(),
         color,
       });
-      setCategories((prev) => [...prev, created]);
       setName("");
       setDescription("");
     } finally {
@@ -85,24 +83,11 @@ export default function TrackersPage() {
       description: editDescription.trim(),
       color: editColor,
     });
-    setCategories((prev) =>
-      prev.map((c) =>
-        c.id === categoryId
-          ? {
-              ...c,
-              name: editName.trim(),
-              description: editDescription.trim(),
-              color: editColor,
-            }
-          : c
-      )
-    );
     setEditingId(null);
   };
 
   const handleDelete = async (categoryId: string) => {
     if (!user || categories.length <= 1) return;
-    setCategories((prev) => prev.filter((c) => c.id !== categoryId));
     await deleteCategory(user.uid, categoryId);
   };
 
