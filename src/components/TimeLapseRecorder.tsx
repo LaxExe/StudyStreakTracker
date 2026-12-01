@@ -10,6 +10,8 @@ import {
   Loader2,
   SwitchCamera,
   Play,
+  Pause,
+  Coffee,
 } from "lucide-react";
 import { Collection, formatDurationShort } from "@/types/collection";
 import {
@@ -68,8 +70,9 @@ export default function TimeLapseRecorder({
   onSessionSaved,
 }: TimeLapseRecorderProps) {
   const [status, setStatus] = useState<
-    "idle" | "recording" | "too_short" | "preview" | "uploading"
+    "idle" | "recording" | "paused" | "too_short" | "preview" | "uploading"
   >("idle");
+  const [breakSeconds, setBreakSeconds] = useState(0);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [frameCount, setFrameCount] = useState(0);
@@ -92,6 +95,9 @@ export default function TimeLapseRecorder({
   const clockTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const captureTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const breakTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const breakStartRef = useRef<number>(0);
+  const isPausedRef = useRef<boolean>(false);
 
   // Check for an interrupted crash-recovered recording for this collection
   useEffect(() => {
@@ -117,6 +123,7 @@ export default function TimeLapseRecorder({
   useEffect(() => {
     return () => {
       stopAllTimers();
+      stopBreakTimer();
       streamRef.current?.getTracks().forEach((t) => t.stop());
       if (previewUrl) URL.revokeObjectURL(previewUrl);
     };
@@ -129,6 +136,52 @@ export default function TimeLapseRecorder({
     clockTimerRef.current = null;
     captureTimerRef.current = null;
     flushTimerRef.current = null;
+  };
+
+  const stopBreakTimer = () => {
+    if (breakTimerRef.current) clearInterval(breakTimerRef.current);
+    breakTimerRef.current = null;
+  };
+
+  // Work seconds only — excludes any time spent on break.
+  const getCurrentElapsed = () =>
+    isPausedRef.current
+      ? elapsedBeforePauseRef.current
+      : elapsedBeforePauseRef.current +
+        Math.floor((Date.now() - startTimeRef.current) / 1000);
+
+  const persistDraft = (secs: number) => {
+    if (chunksRef.current.length === 0) return;
+    void saveDraftBuffer({
+      collectionId: collection.id,
+      startedAt: startTimeRef.current,
+      elapsedSeconds: secs,
+      mimeType: mimeRef.current,
+      chunks: [...chunksRef.current],
+    });
+  };
+
+  const handlePauseClick = () => {
+    const currentElapsed = getCurrentElapsed();
+    elapsedBeforePauseRef.current = currentElapsed;
+    isPausedRef.current = true;
+    setElapsedSeconds(currentElapsed);
+    stopAllTimers();
+    persistDraft(currentElapsed);
+
+    breakStartRef.current = Date.now();
+    setBreakSeconds(0);
+    stopBreakTimer();
+    breakTimerRef.current = setInterval(() => {
+      setBreakSeconds(Math.floor((Date.now() - breakStartRef.current) / 1000));
+    }, 1000);
+    setStatus("paused");
+  };
+
+  const handleResumeFromBreak = () => {
+    stopBreakTimer();
+    setBreakSeconds(0);
+    void startRecording(true);
   };
 
   const captureSingleFrame = () => {
@@ -223,13 +276,11 @@ export default function TimeLapseRecorder({
       }
 
       startTimeRef.current = Date.now();
+      isPausedRef.current = false;
       setStatus("recording");
 
       clockTimerRef.current = setInterval(() => {
-        const secs =
-          elapsedBeforePauseRef.current +
-          Math.floor((Date.now() - startTimeRef.current) / 1000);
-        setElapsedSeconds(secs);
+        setElapsedSeconds(getCurrentElapsed());
       }, 1000);
 
       captureTimerRef.current = setInterval(() => {
@@ -237,18 +288,7 @@ export default function TimeLapseRecorder({
       }, CAPTURE_INTERVAL_MS);
 
       flushTimerRef.current = setInterval(() => {
-        const secs =
-          elapsedBeforePauseRef.current +
-          Math.floor((Date.now() - startTimeRef.current) / 1000);
-        if (chunksRef.current.length > 0) {
-          void saveDraftBuffer({
-            collectionId: collection.id,
-            startedAt: startTimeRef.current,
-            elapsedSeconds: secs,
-            mimeType: mimeRef.current,
-            chunks: [...chunksRef.current],
-          });
-        }
+        persistDraft(getCurrentElapsed());
       }, 30_000);
     } catch {
       setError("Camera permission denied.");
@@ -257,12 +297,13 @@ export default function TimeLapseRecorder({
   };
 
   const handleStopClick = () => {
-    const currentElapsed =
-      elapsedBeforePauseRef.current +
-      Math.floor((Date.now() - startTimeRef.current) / 1000);
+    const currentElapsed = getCurrentElapsed();
     elapsedBeforePauseRef.current = currentElapsed;
+    isPausedRef.current = true;
     setElapsedSeconds(currentElapsed);
     stopAllTimers();
+    stopBreakTimer();
+    setBreakSeconds(0);
 
     if (currentElapsed < MIN_SESSION_SECONDS) {
       setStatus("too_short");
@@ -307,6 +348,9 @@ export default function TimeLapseRecorder({
 
   const handleDiscard = () => {
     stopAllTimers();
+    stopBreakTimer();
+    isPausedRef.current = false;
+    setBreakSeconds(0);
     try {
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.onstop = null;
@@ -455,11 +499,11 @@ export default function TimeLapseRecorder({
           ref={videoRef}
           muted
           playsInline
-          className={`w-full h-full object-cover ${
-            status === "recording" || status === "too_short"
+          className={`w-full h-full object-cover transition-opacity duration-150 ${
+            status === "recording" || status === "too_short" || status === "paused"
               ? "block"
               : "hidden"
-          }`}
+          } ${status === "paused" ? "opacity-30" : "opacity-100"}`}
         />
 
         {status === "preview" && previewUrl && (
@@ -507,6 +551,28 @@ export default function TimeLapseRecorder({
             </span>
           </div>
         )}
+
+        {/* Break HUD */}
+        {status === "paused" && (
+          <>
+            <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between text-[11px] font-mono">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-black/70 text-white">
+                <Pause className="w-2.5 h-2.5 fill-current" />
+                <span>{formatClock(elapsedSeconds)}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-black/70 text-[#d4d4d4]">
+                {frameCount}f · ~{Math.max(1, Math.round(elapsedSeconds / 120))}s
+              </span>
+            </div>
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white">
+              <Coffee className="w-5 h-5 text-[#d4d4d4]" />
+              <span className="text-xs font-medium">On break</span>
+              <span className="text-[11px] font-mono text-[#d4d4d4]">
+                {formatClock(breakSeconds)}
+              </span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Controls below viewport */}
@@ -527,13 +593,50 @@ export default function TimeLapseRecorder({
                 ? "Ready to finish"
                 : `${formatClock(MIN_SESSION_SECONDS - elapsedSeconds)} until 5m min`}
             </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handlePauseClick}
+                title="Pause for a break"
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[#171717] bg-white hover:bg-[#f6f8fa] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+              >
+                <Pause className="w-3 h-3 fill-current" />
+                <span>Pause</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleStopClick}
+                className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#cf222e] hover:bg-[#a40e26] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {status === "paused" && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono text-[#737373]">
+            Timer paused · {formatClock(elapsedSeconds)} logged
+          </span>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleStopClick}
-              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#cf222e] hover:bg-[#a40e26] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-[#cf222e] bg-white hover:bg-[#fff5f5] border border-[#d8dee4] rounded-[4px] transition-all active:scale-95 cursor-pointer"
             >
               <Square className="w-3 h-3 fill-current" />
               <span>Stop</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleResumeFromBreak}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Resume</span>
             </button>
           </div>
         </div>
