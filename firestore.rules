@@ -35,6 +35,26 @@ rules_version = '2';
 //   - source: string (required, in ['voice', 'text']) - Input source
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
 //
+// Subcollection: /users/{uid}/collections/{collectionId}
+// Document ID: Collection ID
+// Fields:
+//   - name: string (required, 1..50 chars) - Collection display name
+//   - color: string (required, 4..9 chars, hex color regex) - Collection hex color
+//   - maxDailyHours: number (required, 0.5..16 inclusive) - Daily hour target for 100% shade
+//   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
+//
+// Subcollection: /users/{uid}/collectionSessions/{sessionId}
+// Document ID: Collection session ID
+// Fields:
+//   - collectionId: string (required, 1..100 chars) - Reference to collection ID
+//   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
+//   - durationSeconds: number (required, 300..86400 inclusive) - Real elapsed work seconds
+//   - videoDurationSeconds: number (required, 1..3600 inclusive) - Compressed time-lapse duration
+//   - videoUrl: string (required, 0..500 chars) - Hosted video URL or empty string
+//   - localBlobKey: string (required, 0..120 chars) - IndexedDB local blob key or empty string
+//   - sizeBytes: number (required, 0..104857600 inclusive) - Video file size in bytes (up to 100 MiB)
+//   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -99,9 +119,14 @@ service cloud.firestore {
       return value is number && value > 0;
     }
 
+    // Validate number within inclusive range [minVal, maxVal]
+    function isNumberInRange(value, minVal, maxVal) {
+      return value is number && value >= minVal && value <= maxVal;
+    }
+
     // Validate log weight (number between 1 and 10 inclusive)
     function isValidWeight(value) {
-      return value is number && value >= 1 && value <= 10;
+      return isNumberInRange(value, 1, 10);
     }
 
     // Validate hex color string (#RGB, #RGBA, #RRGGBB, or #RRGGBBAA)
@@ -170,6 +195,46 @@ service cloud.firestore {
              isPositiveNumber(data.createdAt);
     }
 
+    function isValidCollection(data) {
+      return hasOnlyAllowedFields(['name', 'color', 'maxDailyHours', 'createdAt']) &&
+             hasRequiredFields(['name', 'color', 'maxDailyHours', 'createdAt']) &&
+             isValidString(data.name, 1, 50) &&
+             isValidHexColor(data.color) &&
+             isNumberInRange(data.maxDailyHours, 0.5, 16) &&
+             isPositiveNumber(data.createdAt);
+    }
+
+    function isValidCollectionSession(data) {
+      return hasOnlyAllowedFields([
+               'collectionId',
+               'date',
+               'durationSeconds',
+               'videoDurationSeconds',
+               'videoUrl',
+               'localBlobKey',
+               'sizeBytes',
+               'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'collectionId',
+               'date',
+               'durationSeconds',
+               'videoDurationSeconds',
+               'videoUrl',
+               'localBlobKey',
+               'sizeBytes',
+               'createdAt'
+             ]) &&
+             isValidString(data.collectionId, 1, 100) &&
+             isValidCalendarDate(data.date) &&
+             isNumberInRange(data.durationSeconds, 300, 86400) &&
+             isNumberInRange(data.videoDurationSeconds, 1, 3600) &&
+             isValidString(data.videoUrl, 0, 500) &&
+             isValidString(data.localBlobKey, 0, 120) &&
+             isNumberInRange(data.sizeBytes, 0, 104857600) &&
+             isPositiveNumber(data.createdAt);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -205,6 +270,28 @@ service cloud.firestore {
         allow update: if isOwner(uid) &&
                          areImmutableFieldsUnchanged(['createdAt']) &&
                          isValidLog(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // User's time-lapse collections subcollection
+      match /collections/{collectionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidCollection(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         areImmutableFieldsUnchanged(['createdAt']) &&
+                         isValidCollection(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // User's time-lapse collection sessions subcollection
+      match /collectionSessions/{sessionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidCollectionSession(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         areImmutableFieldsUnchanged(['createdAt']) &&
+                         isValidCollectionSession(request.resource.data);
         allow delete: if isOwner(uid);
       }
     }

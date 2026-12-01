@@ -4,12 +4,13 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
-import { LayoutGrid, Tags, LogOut } from "lucide-react";
+import { LayoutGrid, Tags, Film, LogOut } from "lucide-react";
 import LeafLogLogo from "@/components/LeafLogLogo";
 
 const navTabs = [
   { id: "dashboard", label: "Overview", href: "/dashboard", icon: LayoutGrid },
   { id: "trackers", label: "Trackers", href: "/trackers", icon: Tags },
+  { id: "collections", label: "Collections", href: "/collections", icon: Film },
 ];
 
 export default function Navbar() {
@@ -94,7 +95,7 @@ export default function Navbar() {
       {/* Mobile Bottom Dock */}
       {user && (
         <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#d8dee4] px-3 py-1.5 pb-safe">
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             {navTabs.map((tab) => {
               const isActive =
                 pathname === tab.href || pathname.startsWith(tab.href + "/");

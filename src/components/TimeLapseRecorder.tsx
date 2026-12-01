@@ -1,0 +1,600 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import { upload } from "@vercel/blob/client";
+import {
+  Camera,
+  Square,
+  Check,
+  Trash2,
+  Loader2,
+  SwitchCamera,
+  Play,
+} from "lucide-react";
+import { Collection, formatDurationShort } from "@/types/collection";
+import {
+  clearDraftBuffer,
+  loadDraftBuffer,
+  saveDraftBuffer,
+  saveLocalVideo,
+} from "@/lib/videoDb";
+
+const MIN_SESSION_SECONDS = 300; // 5 minutes minimum
+const CAPTURE_INTERVAL_MS = 4000; // 1 frame every 4s => 120x speed at 30fps (2 min real = 1 sec video)
+const FRAME_PULSE_MS = 40;
+const CANVAS_W = 320;
+const CANVAS_H = 180;
+
+interface TimeLapseRecorderProps {
+  collection: Collection;
+  onSessionSaved: (payload: {
+    durationSeconds: number;
+    videoDurationSeconds: number;
+    videoUrl: string;
+    localBlobKey: string;
+    sizeBytes: number;
+  }) => Promise<void>;
+}
+
+function pickSupportedMime(): string {
+  if (typeof MediaRecorder === "undefined") return "video/webm";
+  const candidates = [
+    "video/webm;codecs=vp9",
+    "video/webm;codecs=vp8",
+    "video/webm",
+    "video/mp4",
+  ];
+  for (const type of candidates) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return "video/webm";
+}
+
+function formatClock(seconds: number): string {
+  const hrs = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function TimeLapseRecorder({
+  collection,
+  onSessionSaved,
+}: TimeLapseRecorderProps) {
+  const [status, setStatus] = useState<
+    "idle" | "recording" | "too_short" | "preview" | "uploading"
+  >("idle");
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [frameCount, setFrameCount] = useState(0);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [finalBlob, setFinalBlob] = useState<Blob | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [recoveredDraft, setRecoveredDraft] = useState<{
+    elapsedSeconds: number;
+    blob: Blob;
+  } | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const mimeRef = useRef<string>("video/webm");
+  const startTimeRef = useRef<number>(0);
+  const elapsedBeforePauseRef = useRef<number>(0);
+  const clockTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const captureTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Check for an interrupted crash-recovered recording for this collection
+  useEffect(() => {
+    let active = true;
+    void loadDraftBuffer().then((buf) => {
+      if (
+        active &&
+        buf &&
+        buf.collectionId === collection.id &&
+        buf.chunks.length > 0 &&
+        buf.elapsedSeconds >= MIN_SESSION_SECONDS
+      ) {
+        const blob = new Blob(buf.chunks, { type: buf.mimeType || "video/webm" });
+        setRecoveredDraft({ elapsedSeconds: buf.elapsedSeconds, blob });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [collection.id]);
+
+  // Cleanup camera & timers on unmount
+  useEffect(() => {
+    return () => {
+      stopAllTimers();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  const stopAllTimers = () => {
+    if (clockTimerRef.current) clearInterval(clockTimerRef.current);
+    if (captureTimerRef.current) clearInterval(captureTimerRef.current);
+    if (flushTimerRef.current) clearInterval(flushTimerRef.current);
+    clockTimerRef.current = null;
+    captureTimerRef.current = null;
+    flushTimerRef.current = null;
+  };
+
+  const captureSingleFrame = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const recorder = recorderRef.current;
+    if (!video || !canvas || !recorder || video.readyState < 2) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, CANVAS_W, CANVAS_H);
+    setFrameCount((c) => c + 1);
+
+    if (recorder.state === "paused") {
+      try {
+        recorder.resume();
+        setTimeout(() => {
+          if (recorderRef.current?.state === "recording") {
+            recorderRef.current.pause();
+          }
+        }, FRAME_PULSE_MS);
+      } catch {
+        // ignore transient recorder state errors
+      }
+    }
+  };
+
+  const startRecording = async (resumeExisting = false) => {
+    setError(null);
+    setRecoveredDraft(null);
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera unavailable in this browser.");
+      return;
+    }
+
+    try {
+      if (!resumeExisting) {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 360 },
+            facingMode,
+          },
+          audio: false,
+        });
+        streamRef.current = stream;
+
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+
+        const canvas = canvasRef.current;
+        if (!canvas) throw new Error("Canvas not ready.");
+        canvas.width = CANVAS_W;
+        canvas.height = CANVAS_H;
+
+        const mimeType = pickSupportedMime();
+        mimeRef.current = mimeType;
+        chunksRef.current = [];
+
+        const canvasStream = canvas.captureStream(30);
+        const recorder = new MediaRecorder(canvasStream, {
+          mimeType,
+          videoBitsPerSecond: 160_000,
+        });
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            chunksRef.current.push(ev.data);
+          }
+        };
+
+        recorderRef.current = recorder;
+        recorder.start(1000);
+        // Capture initial frame then pause until next 4s interval
+        setTimeout(() => {
+          const v = videoRef.current;
+          const ctx = canvas.getContext("2d");
+          if (v && ctx && v.readyState >= 2) {
+            ctx.drawImage(v, 0, 0, CANVAS_W, CANVAS_H);
+            setFrameCount(1);
+          }
+          if (recorder.state === "recording") {
+            recorder.pause();
+          }
+        }, 120);
+
+        elapsedBeforePauseRef.current = 0;
+        setElapsedSeconds(0);
+      }
+
+      startTimeRef.current = Date.now();
+      setStatus("recording");
+
+      clockTimerRef.current = setInterval(() => {
+        const secs =
+          elapsedBeforePauseRef.current +
+          Math.floor((Date.now() - startTimeRef.current) / 1000);
+        setElapsedSeconds(secs);
+      }, 1000);
+
+      captureTimerRef.current = setInterval(() => {
+        captureSingleFrame();
+      }, CAPTURE_INTERVAL_MS);
+
+      flushTimerRef.current = setInterval(() => {
+        const secs =
+          elapsedBeforePauseRef.current +
+          Math.floor((Date.now() - startTimeRef.current) / 1000);
+        if (chunksRef.current.length > 0) {
+          void saveDraftBuffer({
+            collectionId: collection.id,
+            startedAt: startTimeRef.current,
+            elapsedSeconds: secs,
+            mimeType: mimeRef.current,
+            chunks: [...chunksRef.current],
+          });
+        }
+      }, 30_000);
+    } catch {
+      setError("Camera permission denied.");
+      setStatus("idle");
+    }
+  };
+
+  const handleStopClick = () => {
+    const currentElapsed =
+      elapsedBeforePauseRef.current +
+      Math.floor((Date.now() - startTimeRef.current) / 1000);
+    elapsedBeforePauseRef.current = currentElapsed;
+    setElapsedSeconds(currentElapsed);
+    stopAllTimers();
+
+    if (currentElapsed < MIN_SESSION_SECONDS) {
+      setStatus("too_short");
+      return;
+    }
+
+    finalizeRecording();
+  };
+
+  const finalizeRecording = () => {
+    const recorder = recorderRef.current;
+    if (!recorder || recorder.state === "inactive") {
+      buildPreviewFromChunks();
+      return;
+    }
+
+    recorder.onstop = () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      buildPreviewFromChunks();
+    };
+
+    try {
+      if (recorder.state === "paused") {
+        recorder.resume();
+      }
+      recorder.stop();
+    } catch {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      buildPreviewFromChunks();
+    }
+  };
+
+  const buildPreviewFromChunks = () => {
+    const blob = new Blob(chunksRef.current, { type: mimeRef.current });
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const url = URL.createObjectURL(blob);
+    setFinalBlob(blob);
+    setPreviewUrl(url);
+    setStatus("preview");
+  };
+
+  const handleDiscard = () => {
+    stopAllTimers();
+    try {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      }
+    } catch {
+      // ignore
+    }
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    chunksRef.current = [];
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setFinalBlob(null);
+    setElapsedSeconds(0);
+    setFrameCount(0);
+    setRecoveredDraft(null);
+    setError(null);
+    setStatus("idle");
+    void clearDraftBuffer();
+  };
+
+  const handleSave = async () => {
+    if (!finalBlob) return;
+    setStatus("uploading");
+    setError(null);
+
+    const ext = mimeRef.current.includes("mp4") ? "mp4" : "webm";
+    const localBlobKey = `tl_${collection.id}_${Date.now()}`;
+    const videoDurationSeconds = Math.max(1, Math.round(elapsedSeconds / 120));
+
+    try {
+      // Always cache locally in IndexedDB as instant/offline copy
+      await saveLocalVideo(localBlobKey, finalBlob);
+
+      let videoUrl = "";
+      try {
+        const file = new File([finalBlob], `${localBlobKey}.${ext}`, {
+          type: finalBlob.type || mimeRef.current,
+        });
+        const uploaded = await upload(
+          `timelapses/${collection.id}/${localBlobKey}.${ext}`,
+          file,
+          {
+            access: "public",
+            handleUploadUrl: "/api/collections/upload",
+          }
+        );
+        videoUrl = uploaded.url;
+      } catch {
+        // Fallback cleanly to local IndexedDB copy if offline or Blob unreachable
+        videoUrl = "";
+      }
+
+      await onSessionSaved({
+        durationSeconds: elapsedSeconds,
+        videoDurationSeconds,
+        videoUrl,
+        localBlobKey,
+        sizeBytes: finalBlob.size,
+      });
+
+      handleDiscard();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save session.");
+      setStatus("preview");
+    }
+  };
+
+  const useRecoveredDraft = () => {
+    if (!recoveredDraft) return;
+    const url = URL.createObjectURL(recoveredDraft.blob);
+    setElapsedSeconds(recoveredDraft.elapsedSeconds);
+    setFinalBlob(recoveredDraft.blob);
+    setPreviewUrl(url);
+    setRecoveredDraft(null);
+    setStatus("preview");
+  };
+
+  const minProgressPct = Math.min(
+    100,
+    Math.round((elapsedSeconds / MIN_SESSION_SECONDS) * 100)
+  );
+  const reachedMin = elapsedSeconds >= MIN_SESSION_SECONDS;
+
+  return (
+    <section className="space-y-3 pt-4 md:pt-0 border-t md:border-t-0 border-[#ebebeb]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-xs sm:text-sm font-semibold text-[#171717]">
+            Record
+          </h2>
+          <span className="text-[11px] font-mono text-[#a8a8a8]">
+            120× · 5m min
+          </span>
+        </div>
+
+        {status === "idle" && (
+          <button
+            type="button"
+            onClick={() =>
+              setFacingMode((m) => (m === "user" ? "environment" : "user"))
+            }
+            title="Switch camera"
+            className="p-1 text-[#737373] hover:text-[#171717] transition-colors cursor-pointer"
+          >
+            <SwitchCamera className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Hidden offscreen compression canvas */}
+      <canvas ref={canvasRef} className="hidden" />
+
+      {/* Crash-recovered session prompt */}
+      {status === "idle" && recoveredDraft && (
+        <div className="p-3 rounded-[6px] bg-[#f6f8fa] border border-[#d8dee4] flex items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[#171717]">
+            Recovered {formatDurationShort(recoveredDraft.elapsedSeconds)}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRecoveredDraft(null);
+                void clearDraftBuffer();
+              }}
+              className="px-2 py-1 text-[11px] font-mono text-[#737373] hover:text-[#171717] cursor-pointer"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={useRecoveredDraft}
+              className="px-2.5 py-1 text-[11px] font-mono text-white bg-[#2da44e] rounded-[4px] cursor-pointer"
+            >
+              Preview
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Live Camera / Preview Viewport */}
+      <div className="relative aspect-video w-full rounded-[6px] overflow-hidden bg-[#171717] border border-[#d8dee4]">
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          className={`w-full h-full object-cover ${
+            status === "recording" || status === "too_short"
+              ? "block"
+              : "hidden"
+          }`}
+        />
+
+        {status === "preview" && previewUrl && (
+          <video
+            src={previewUrl}
+            controls
+            playsInline
+            loop
+            className="w-full h-full object-cover"
+          />
+        )}
+
+        {status === "idle" && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center">
+            <button
+              type="button"
+              onClick={() => void startRecording(false)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[6px] transition-all active:scale-95 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" />
+              <span>Start {collection.name}</span>
+            </button>
+            <span className="text-[11px] font-mono text-[#a8a8a8]">
+              2 min work = 1 sec video
+            </span>
+          </div>
+        )}
+
+        {status === "uploading" && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#171717]/80 text-white text-xs font-mono">
+            <Loader2 className="w-5 h-5 animate-spin text-[#2da44e]" />
+            <span>Uploading time-lapse...</span>
+          </div>
+        )}
+
+        {/* Live Recording HUD */}
+        {status === "recording" && (
+          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between text-[11px] font-mono">
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-black/70 text-white">
+              <span className="w-2 h-2 rounded-full bg-[#cf222e] animate-pulse" />
+              <span>{formatClock(elapsedSeconds)}</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-[4px] bg-black/70 text-[#d4d4d4]">
+              {frameCount}f · ~{Math.max(1, Math.round(elapsedSeconds / 120))}s
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Controls below viewport */}
+      {status === "recording" && (
+        <div className="space-y-2">
+          <div className="w-full h-1 bg-[#ebedf0] rounded-[2px] overflow-hidden">
+            <div
+              className="h-full transition-all duration-500"
+              style={{
+                width: `${minProgressPct}%`,
+                backgroundColor: reachedMin ? "#2da44e" : "#d97706",
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-mono text-[#737373]">
+              {reachedMin
+                ? "Ready to finish"
+                : `${formatClock(MIN_SESSION_SECONDS - elapsedSeconds)} until 5m min`}
+            </span>
+            <button
+              type="button"
+              onClick={handleStopClick}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#cf222e] hover:bg-[#a40e26] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              <span>Stop</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status === "too_short" && (
+        <div className="flex items-center justify-between gap-2 text-xs font-mono">
+          <span className="text-[#9a6700]">
+            {formatClock(elapsedSeconds)} / 05:00 min required
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleDiscard}
+              className="px-2 py-1 text-[#737373] hover:text-[#cf222e] cursor-pointer"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              onClick={() => void startRecording(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-white bg-[#2da44e] rounded-[4px] cursor-pointer"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Resume</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status === "preview" && finalBlob && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-mono text-[#525252]">
+            {formatDurationShort(elapsedSeconds)} →{" "}
+            {Math.max(1, Math.round(elapsedSeconds / 120))}s ·{" "}
+            {formatBytes(finalBlob.size)}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleDiscard}
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-mono text-[#737373] hover:text-[#cf222e] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Discard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[4px] transition-all active:scale-95 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Save</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <p className="text-[11px] font-mono text-[#cf222e]">{error}</p>
+      )}
+    </section>
+  );
+}
