@@ -101,7 +101,7 @@ export default function DailyHighlightsCard({
   };
 
   const addRow = () => {
-    if (rows.length >= 5) return;
+    if (rows.length >= 25) return;
     setRows((prev) => [...prev, { text: "", weight: 5 }]);
   };
 
@@ -639,7 +639,7 @@ export default function DailyHighlightsCard({
 
           <div className="pt-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
-              {rows.length < 5 && (
+              {rows.length < 25 && (
                 <button
                   type="button"
                   onClick={addRow}

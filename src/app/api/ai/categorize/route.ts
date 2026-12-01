@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     const highlights = (body.highlights || [])
       .map((h) => String(h).trim())
       .filter(Boolean)
-      .slice(0, 10);
+      .slice(0, 25);
 
     const categories = (body.categories || []).filter((c) => c?.id && c?.name);
 

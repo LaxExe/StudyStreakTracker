@@ -172,9 +172,9 @@ export default function PlantGarden({
                   colorHex={cat.color}
                   growth={state.growth}
                   dead={state.dead}
-                  size={128}
+                  size={152}
                 />
-                <div className="w-40 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
+                <div className="w-44 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
               </div>
 
               {/* Clean Minimal Telemetry */}

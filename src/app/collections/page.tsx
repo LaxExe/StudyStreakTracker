@@ -356,9 +356,9 @@ export default function CollectionsPage() {
                         colorHex={col.color}
                         growth={state.growth}
                         dead={state.dead}
-                        size={128}
+                        size={152}
                       />
-                      <div className="w-40 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
+                      <div className="w-44 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
                     </div>
 
                     <div className="w-full max-w-sm space-y-2 text-center sm:text-left">
