@@ -21,7 +21,8 @@ export interface CollectionSession {
 }
 
 export interface CollectionPlantState {
-  growth: number; // 0..100
+  growth: number; // unbounded percentage (0..Infinity); +4% per day at maxDailyHours
+  todayGain: number; // percentage gained today (0 if none)
   stage: "seed" | "sprout" | "growing" | "thriving" | "bloom" | "dead";
   dead: boolean;
   generation: number;
@@ -85,10 +86,24 @@ export function hoursToScore(hours: number, maxDailyHours: number): number {
   return Math.max(1, Math.round(ratio * 100) / 10);
 }
 
+export const DAILY_TARGET_GROWTH_PCT = 4; // 100% of maxDailyHours => +4% daily growth
+export const DAILY_MISS_SHRINK_PCT = 2; // each missed day shrinks the plant by 2%
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+export function formatGrowthPercent(growth: number): string {
+  const rounded = round1(Math.max(0, growth));
+  return Number.isInteger(rounded) ? `${rounded}%` : `${rounded.toFixed(1)}%`;
+}
+
 /**
- * 7-day (1 full week) death & regrowth lifecycle for Collections:
- * - Each day with a recorded time-lapse grows the plant proportionally to hours logged.
- * - Missing 1..6 consecutive days shrinks it slightly (-4/day).
+ * Infinite-growth & 7-day death lifecycle for Collections:
+ * - Each day with a recorded time-lapse grows the plant proportionally to hours studied:
+ *   reaching maxDailyHours (e.g. 4h) grows +4% (so 1h = +1%, 3h = +3%, 4h = +4%).
+ * - There is no 100% ceiling: consistent study grows the plant infinitely taller.
+ * - Missing 1..6 consecutive days shrinks the plant (-2%/day, floor 0.1%).
  * - Missing 7 consecutive days (1 week) kills the plant (dead = true, growth = 0).
  * - Recording a new session after death starts a new generation (#2, etc.).
  */
@@ -99,6 +114,7 @@ export function computeCollectionPlantState(
   if (sessions.length === 0) {
     return {
       growth: 0,
+      todayGain: 0,
       stage: "seed",
       dead: false,
       generation: 1,
@@ -110,6 +126,7 @@ export function computeCollectionPlantState(
     };
   }
 
+  const maxH = Math.max(0.5, maxDailyHours || 4);
   const byDate = new Map<string, number>();
   for (const s of sessions) {
     byDate.set(s.date, (byDate.get(s.date) || 0) + s.durationSeconds / 3600);
@@ -121,41 +138,44 @@ export function computeCollectionPlantState(
   const todayStr = toLocalDateString(today);
 
   const firstDate = new Date(`${sortedDates[0]}T00:00:00`);
-  const windowStart = new Date(today);
-  windowStart.setDate(windowStart.getDate() - 120);
-  const start = firstDate > windowStart ? firstDate : windowStart;
 
   let growth = 0;
+  let todayGain = 0;
   let dead = false;
   let generation = 1;
   let daysLogged = 0;
   let consecutiveMissed = 0;
   let hasStarted = false;
 
-  const cursor = new Date(start);
+  const cursor = new Date(firstDate);
   while (cursor.getTime() <= today.getTime()) {
     const ds = toLocalDateString(cursor);
     const hours = byDate.get(ds) || 0;
 
     if (hours > 0) {
-      const score = hoursToScore(hours, maxDailyHours); // 1..10
+      const gain = Math.max(
+        0.1,
+        round1((hours / maxH) * DAILY_TARGET_GROWTH_PCT)
+      );
       if (!hasStarted) {
         hasStarted = true;
-        growth = Math.min(100, Math.round(14 + score * 1.6));
+        growth = gain;
         daysLogged = 1;
         consecutiveMissed = 0;
         dead = false;
       } else if (dead) {
         dead = false;
         generation += 1;
-        growth = Math.min(100, Math.round(14 + score * 1.6));
+        growth = gain;
         daysLogged = 1;
         consecutiveMissed = 0;
       } else {
-        const gain = Math.round(6 + score * 1.2);
-        growth = Math.min(100, growth + gain);
+        growth = round1(growth + gain);
         daysLogged += 1;
         consecutiveMissed = 0;
+      }
+      if (ds === todayStr) {
+        todayGain = gain;
       }
     } else if (hasStarted && ds !== todayStr && !dead) {
       consecutiveMissed += 1;
@@ -163,7 +183,7 @@ export function computeCollectionPlantState(
         dead = true;
         growth = 0;
       } else {
-        growth = Math.max(10, growth - 4);
+        growth = Math.max(0.1, round1(growth - DAILY_MISS_SHRINK_PCT));
       }
     }
 
@@ -185,6 +205,7 @@ export function computeCollectionPlantState(
 
   return {
     growth,
+    todayGain,
     stage,
     dead,
     generation,

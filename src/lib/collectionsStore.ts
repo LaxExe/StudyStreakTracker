@@ -2,18 +2,24 @@ import {
   collection,
   doc,
   getDocs,
+  onSnapshot,
   setDoc,
+  updateDoc,
   deleteDoc,
+  writeBatch,
   query,
   orderBy,
+  Unsubscribe,
 } from "firebase/firestore";
+import { upload } from "@vercel/blob/client";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
+import { slugify } from "@/lib/store";
 import {
   Collection,
   CollectionSession,
   DEFAULT_COLLECTIONS,
 } from "@/types/collection";
-import { deleteLocalVideo } from "@/lib/videoDb";
+import { deleteLocalVideo, getLocalVideoBlob } from "@/lib/videoDb";
 
 function localCollectionsKey(uid: string) {
   return `leaflog_collections_${uid}`;
@@ -21,6 +27,67 @@ function localCollectionsKey(uid: string) {
 
 function localSessionsKey(uid: string) {
   return `leaflog_collection_sessions_${uid}`;
+}
+
+const LOCAL_COLLECTIONS_EVENT = "leaflog_local_collections_change";
+const inFlightVideoUploads = new Set<string>();
+
+function notifyLocalCollectionsChange(key: string) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(LOCAL_COLLECTIONS_EVENT, { detail: { key } })
+    );
+  }
+}
+
+function mapCollectionDoc(id: string, data: Partial<Collection>): Collection {
+  return {
+    id,
+    name: data.name || "Collection",
+    color: data.color || "#2da44e",
+    maxDailyHours: data.maxDailyHours || 4,
+    createdAt: data.createdAt || Date.now(),
+  };
+}
+
+function mapSessionDoc(
+  id: string,
+  data: Partial<CollectionSession>
+): CollectionSession {
+  return {
+    id,
+    collectionId: data.collectionId || "",
+    date: data.date || "",
+    durationSeconds: data.durationSeconds || 0,
+    videoDurationSeconds: data.videoDurationSeconds || 0,
+    videoUrl: data.videoUrl || "",
+    localBlobKey: data.localBlobKey || "",
+    sizeBytes: data.sizeBytes || 0,
+    createdAt: data.createdAt || Date.now(),
+  };
+}
+
+async function seedDefaultCollectionsFirestore(
+  uid: string
+): Promise<Collection[]> {
+  const seeded: Collection[] = [];
+  const baseTime = Date.now();
+  const batch = writeBatch(db);
+  for (let i = 0; i < DEFAULT_COLLECTIONS.length; i++) {
+    const item = DEFAULT_COLLECTIONS[i];
+    // Deterministic ID prevents duplicate default collections when two devices log in simultaneously
+    const id = `col_${slugify(item.name)}`;
+    const col: Collection = { id, ...item, createdAt: baseTime + i };
+    batch.set(doc(db, "users", uid, "collections", id), {
+      name: col.name,
+      color: col.color,
+      maxDailyHours: col.maxDailyHours,
+      createdAt: col.createdAt,
+    });
+    seeded.push(col);
+  }
+  await batch.commit();
+  return seeded;
 }
 
 function generateId(prefix: string): string {
@@ -38,33 +105,12 @@ export async function loadCollections(uid: string): Promise<Collection[]> {
     const q = query(colRef, orderBy("createdAt", "asc"));
     const snap = await getDocs(q);
     if (!snap.empty) {
-      return snap.docs.map((d) => {
-        const data = d.data() as Partial<Collection>;
-        return {
-          id: d.id,
-          name: data.name || "Collection",
-          color: data.color || "#2da44e",
-          maxDailyHours: data.maxDailyHours || 4,
-          createdAt: data.createdAt || Date.now(),
-        };
-      });
+      return snap.docs.map((d) =>
+        mapCollectionDoc(d.id, d.data() as Partial<Collection>)
+      );
     }
 
-    const seeded: Collection[] = [];
-    const baseTime = Date.now();
-    for (let i = 0; i < DEFAULT_COLLECTIONS.length; i++) {
-      const item = DEFAULT_COLLECTIONS[i];
-      const id = `col_${i}_${baseTime}`;
-      const col: Collection = { id, ...item, createdAt: baseTime + i };
-      await setDoc(doc(db, "users", uid, "collections", id), {
-        name: col.name,
-        color: col.color,
-        maxDailyHours: col.maxDailyHours,
-        createdAt: col.createdAt,
-      });
-      seeded.push(col);
-    }
-    return seeded;
+    return seedDefaultCollectionsFirestore(uid);
   }
 
   try {
@@ -85,6 +131,101 @@ export async function loadCollections(uid: string): Promise<Collection[]> {
   }));
   localStorage.setItem(localCollectionsKey(uid), JSON.stringify(seeded));
   return seeded;
+}
+
+export function subscribeCollections(
+  uid: string,
+  onData: (collections: Collection[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (isFirebaseConfigured) {
+    const colRef = collection(db, "users", uid, "collections");
+    const q = query(colRef, orderBy("createdAt", "asc"));
+    let hasAttemptedSeed = false;
+
+    return onSnapshot(
+      q,
+      (snap) => {
+        if (!snap.empty) {
+          onData(
+            snap.docs.map((d) =>
+              mapCollectionDoc(d.id, d.data() as Partial<Collection>)
+            )
+          );
+          return;
+        }
+        if (!snap.metadata.fromCache && !hasAttemptedSeed) {
+          hasAttemptedSeed = true;
+          void seedDefaultCollectionsFirestore(uid).catch((err) => {
+            onError?.(err instanceof Error ? err : new Error(String(err)));
+          });
+        }
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  const key = localCollectionsKey(uid);
+  const emit = () => {
+    void loadCollections(uid).then(onData);
+  };
+  emit();
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === key) emit();
+  };
+  const onLocal = (e: Event) => {
+    const detail = (e as CustomEvent<{ key: string }>).detail;
+    if (detail?.key === key) emit();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(LOCAL_COLLECTIONS_EVENT, onLocal);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(LOCAL_COLLECTIONS_EVENT, onLocal);
+  };
+}
+
+export function subscribeCollectionSessions(
+  uid: string,
+  onData: (sessions: CollectionSession[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (isFirebaseConfigured) {
+    const colRef = collection(db, "users", uid, "collectionSessions");
+    const q = query(colRef, orderBy("createdAt", "desc"));
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(
+          snap.docs.map((d) =>
+            mapSessionDoc(d.id, d.data() as Partial<CollectionSession>)
+          )
+        );
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  const key = localSessionsKey(uid);
+  const emit = () => {
+    void loadCollectionSessions(uid).then(onData);
+  };
+  emit();
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === key) emit();
+  };
+  const onLocal = (e: Event) => {
+    const detail = (e as CustomEvent<{ key: string }>).detail;
+    if (detail?.key === key) emit();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(LOCAL_COLLECTIONS_EVENT, onLocal);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(LOCAL_COLLECTIONS_EVENT, onLocal);
+  };
 }
 
 export async function createCollection(
@@ -108,10 +249,9 @@ export async function createCollection(
     });
   } else {
     const existing = await loadCollections(uid);
-    localStorage.setItem(
-      localCollectionsKey(uid),
-      JSON.stringify([...existing, col])
-    );
+    const key = localCollectionsKey(uid);
+    localStorage.setItem(key, JSON.stringify([...existing, col]));
+    notifyLocalCollectionsChange(key);
   }
   return col;
 }
@@ -124,10 +264,12 @@ export async function deleteCollection(
     await deleteDoc(doc(db, "users", uid, "collections", collectionId));
   } else {
     const existing = await loadCollections(uid);
+    const key = localCollectionsKey(uid);
     localStorage.setItem(
-      localCollectionsKey(uid),
+      key,
       JSON.stringify(existing.filter((c) => c.id !== collectionId))
     );
+    notifyLocalCollectionsChange(key);
   }
 }
 
@@ -197,13 +339,77 @@ export async function createCollectionSession(
     });
   } else {
     const existing = await loadCollectionSessions(uid);
-    localStorage.setItem(
-      localSessionsKey(uid),
-      JSON.stringify([session, ...existing])
-    );
+    const key = localSessionsKey(uid);
+    localStorage.setItem(key, JSON.stringify([session, ...existing]));
+    notifyLocalCollectionsChange(key);
   }
 
   return session;
+}
+
+export async function updateCollectionSessionVideoUrl(
+  uid: string,
+  sessionId: string,
+  videoUrl: string
+): Promise<void> {
+  if (isFirebaseConfigured) {
+    await updateDoc(doc(db, "users", uid, "collectionSessions", sessionId), {
+      videoUrl,
+    });
+  } else {
+    const existing = await loadCollectionSessions(uid);
+    const key = localSessionsKey(uid);
+    localStorage.setItem(
+      key,
+      JSON.stringify(
+        existing.map((s) => (s.id === sessionId ? { ...s, videoUrl } : s))
+      )
+    );
+    notifyLocalCollectionsChange(key);
+  }
+}
+
+/**
+ * Retries uploading any locally-cached time-lapse videos that were recorded while
+ * offline or when Vercel Blob was temporarily unreachable, then updates Firestore
+ * so every other device under this login receives the playable videoUrl in real time.
+ */
+export async function syncPendingLocalVideos(
+  uid: string,
+  sessions: CollectionSession[]
+): Promise<void> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+  const pending = sessions.filter((s) => !s.videoUrl && s.localBlobKey);
+  for (const session of pending) {
+    if (inFlightVideoUploads.has(session.id)) continue;
+    inFlightVideoUploads.add(session.id);
+
+    try {
+      const blob = await getLocalVideoBlob(session.localBlobKey);
+      if (!blob) continue;
+
+      const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+      const file = new File([blob], `${session.localBlobKey}.${ext}`, {
+        type: blob.type || "video/webm",
+      });
+      const uploaded = await upload(
+        `timelapses/${session.collectionId}/${session.localBlobKey}.${ext}`,
+        file,
+        {
+          access: "public",
+          handleUploadUrl: "/api/collections/upload",
+        }
+      );
+      if (uploaded.url) {
+        await updateCollectionSessionVideoUrl(uid, session.id, uploaded.url);
+      }
+    } catch {
+      // Retry on next snapshot or reconnect
+    } finally {
+      inFlightVideoUploads.delete(session.id);
+    }
+  }
 }
 
 export async function deleteCollectionSession(
@@ -225,9 +431,11 @@ export async function deleteCollectionSession(
     await deleteDoc(doc(db, "users", uid, "collectionSessions", session.id));
   } else {
     const existing = await loadCollectionSessions(uid);
+    const key = localSessionsKey(uid);
     localStorage.setItem(
-      localSessionsKey(uid),
+      key,
       JSON.stringify(existing.filter((s) => s.id !== session.id))
     );
+    notifyLocalCollectionsChange(key);
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import {
@@ -15,6 +15,9 @@ import {
   Collection,
   CollectionSession,
   computeCollectionPlantState,
+  DAILY_MISS_SHRINK_PCT,
+  DAILY_TARGET_GROWTH_PCT,
+  formatGrowthPercent,
   formatHoursCompact,
 } from "@/types/collection";
 import {
@@ -22,8 +25,9 @@ import {
   createCollectionSession,
   deleteCollection,
   deleteCollectionSession,
-  loadCollections,
-  loadCollectionSessions,
+  subscribeCollections,
+  subscribeCollectionSessions,
+  syncPendingLocalVideos,
 } from "@/lib/collectionsStore";
 import { toLocalDateString } from "@/lib/stats";
 import PlantIllustration from "@/components/PlantIllustration";
@@ -69,26 +73,62 @@ export default function CollectionsPage() {
     }
   }, [authLoading, user, router]);
 
-  const refreshData = useCallback(async () => {
+  useEffect(() => {
     if (!user) return;
     setLoading(true);
-    try {
-      const [cols, sess] = await Promise.all([
-        loadCollections(user.uid),
-        loadCollectionSessions(user.uid),
-      ]);
-      setCollections(cols);
-      setSessions(sess);
-    } finally {
-      setLoading(false);
-    }
+    let colsReady = false;
+    let sessReady = false;
+    const checkDone = () => {
+      if (colsReady && sessReady) setLoading(false);
+    };
+
+    const unsubCols = subscribeCollections(
+      user.uid,
+      (cols) => {
+        setCollections(cols);
+        setActiveIndex((prev) =>
+          cols.length === 0 ? 0 : Math.min(prev, cols.length - 1)
+        );
+        colsReady = true;
+        checkDone();
+      },
+      () => {
+        colsReady = true;
+        checkDone();
+      }
+    );
+
+    const unsubSess = subscribeCollectionSessions(
+      user.uid,
+      (sess) => {
+        setSessions(sess);
+        sessReady = true;
+        checkDone();
+      },
+      () => {
+        sessReady = true;
+        checkDone();
+      }
+    );
+
+    return () => {
+      unsubCols();
+      unsubSess();
+    };
   }, [user]);
 
+  // Automatically upload any offline-recorded local videos to Vercel Blob
+  // whenever sessions change or the device regains connectivity
   useEffect(() => {
-    if (user) {
-      void refreshData();
-    }
-  }, [user, refreshData]);
+    if (!user || sessions.length === 0) return;
+    void syncPendingLocalVideos(user.uid, sessions);
+
+    const onOnline = () => {
+      void syncPendingLocalVideos(user.uid, sessions);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [user, sessions]);
 
   const activeCollection = collections[activeIndex] || collections[0] || null;
 
@@ -140,25 +180,21 @@ export default function CollectionsPage() {
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !newName.trim()) return;
-    const created = await createCollection(user.uid, {
+    const nextIdx = collections.length;
+    await createCollection(user.uid, {
       name: newName.trim(),
       color: newColor,
       maxDailyHours: Number.parseFloat(newMaxHours) || 4,
     });
-    const nextList = [...collections, created];
-    setCollections(nextList);
     setNewName("");
     setNewMaxHours("4");
     setShowNewForm(false);
-    setTimeout(() => scrollToCollection(nextList.length - 1), 60);
+    setTimeout(() => scrollToCollection(nextIdx), 80);
   };
 
   const handleDeleteCollection = async (colId: string) => {
     if (!user || collections.length <= 1) return;
     await deleteCollection(user.uid, colId);
-    const remaining = collections.filter((c) => c.id !== colId);
-    setCollections(remaining);
-    setActiveIndex((prev) => Math.max(0, Math.min(prev, remaining.length - 1)));
   };
 
   const handleSessionSaved = async (payload: {
@@ -170,18 +206,16 @@ export default function CollectionsPage() {
   }) => {
     if (!user || !activeCollection) return;
     const todayStr = toLocalDateString();
-    const created = await createCollectionSession(user.uid, {
+    await createCollectionSession(user.uid, {
       collectionId: activeCollection.id,
       date: todayStr,
       ...payload,
     });
-    setSessions((prev) => [created, ...prev]);
     setSelectedDate(todayStr);
   };
 
   const handleDeleteSession = async (session: CollectionSession) => {
     if (!user) return;
-    setSessions((prev) => prev.filter((s) => s.id !== session.id));
     await deleteCollectionSession(user.uid, session);
   };
 
@@ -342,9 +376,15 @@ export default function CollectionsPage() {
                 const barColor = state.dead
                   ? "#a8a29e"
                   : getColorForScore(
-                      Math.max(1, state.growth / 10),
+                      Math.max(1, Math.min(10, state.growth / 10)),
                       col.color
                     );
+                const tierFill =
+                  state.dead || state.growth <= 0
+                    ? 0
+                    : state.growth % 100 === 0
+                    ? 100
+                    : Math.max(4, state.growth % 100);
 
                 return (
                   <div
@@ -374,7 +414,7 @@ export default function CollectionsPage() {
                               : ""}
                           </span>
                           <span className="text-xs font-mono text-[#a8a8a8]">
-                            {state.dead ? "0%" : `${state.growth}%`}
+                            {state.dead ? "0%" : formatGrowthPercent(state.growth)}
                           </span>
                         </div>
 
@@ -394,9 +434,7 @@ export default function CollectionsPage() {
                         <div
                           className="h-full transition-all duration-500 ease-out"
                           style={{
-                            width: state.dead
-                              ? "0%"
-                              : `${Math.max(4, state.growth)}%`,
+                            width: `${tierFill}%`,
                             backgroundColor: barColor,
                           }}
                         />
@@ -409,17 +447,18 @@ export default function CollectionsPage() {
                           </span>
                         ) : state.loggedToday ? (
                           <span className="text-[#1f883d]">
-                            Recorded today · {col.maxDailyHours}h = 100%
+                            Recorded today · +{formatGrowthPercent(state.todayGain)}
                           </span>
                         ) : state.shrinking ? (
                           <span className="text-[#9a6700]">
-                            Missed {state.consecutiveMissed}d ·{" "}
-                            {state.daysUntilDeath}d left (7d limit)
+                            Shrinking (-{DAILY_MISS_SHRINK_PCT}%/d) · missed{" "}
+                            {state.consecutiveMissed}d · {state.daysUntilDeath}d
+                            left
                           </span>
                         ) : (
                           <span>
                             Record a time-lapse to grow · {col.maxDailyHours}h =
-                            100%
+                            +{DAILY_TARGET_GROWTH_PCT}%/day
                           </span>
                         )}
                       </p>

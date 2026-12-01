@@ -2,11 +2,14 @@ import {
   collection,
   doc,
   getDocs,
+  onSnapshot,
   setDoc,
   deleteDoc,
   updateDoc,
+  writeBatch,
   query,
   orderBy,
+  Unsubscribe,
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase";
 import {
@@ -21,6 +24,66 @@ function localCategoriesKey(uid: string) {
 
 function localLogsKey(uid: string) {
   return `studystreak_v2_logs_${uid}`;
+}
+
+const LOCAL_STORE_EVENT = "leaflog_local_store_change";
+
+function notifyLocalStoreChange(key: string) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(LOCAL_STORE_EVENT, { detail: { key } }));
+  }
+}
+
+function mapCategoryDoc(id: string, data: Partial<Category>): Category {
+  return {
+    id,
+    name: data.name || "Activity",
+    slug: data.slug || slugify(data.name || "activity"),
+    description: data.description || "",
+    color: data.color || "#2da44e",
+    createdAt: data.createdAt || Date.now(),
+  };
+}
+
+function mapLogDoc(
+  id: string,
+  data: Partial<ActivityLog> & { title?: string }
+): ActivityLog {
+  return {
+    id,
+    categoryId: data.categoryId || "cat_study",
+    categoryName: data.categoryName || "Study",
+    text: data.text || data.title || "",
+    weight: clampWeight(data.weight),
+    date: data.date || "",
+    source: data.source === "voice" ? "voice" : "text",
+    createdAt: data.createdAt || Date.now(),
+  };
+}
+
+async function seedDefaultCategoriesFirestore(uid: string): Promise<Category[]> {
+  const seeded: Category[] = [];
+  const baseTime = Date.now();
+  const batch = writeBatch(db);
+  for (let i = 0; i < DEFAULT_CATEGORIES.length; i++) {
+    const item = DEFAULT_CATEGORIES[i];
+    const id = `cat_${item.slug}`;
+    const cat: Category = {
+      id,
+      ...item,
+      createdAt: baseTime + i,
+    };
+    batch.set(doc(db, "users", uid, "categories", id), {
+      name: cat.name,
+      slug: cat.slug,
+      description: cat.description,
+      color: cat.color,
+      createdAt: cat.createdAt,
+    });
+    seeded.push(cat);
+  }
+  await batch.commit();
+  return seeded;
 }
 
 export function slugify(name: string): string {
@@ -109,6 +172,104 @@ export async function loadCategories(uid: string): Promise<Category[]> {
   return seeded;
 }
 
+export function subscribeCategories(
+  uid: string,
+  onData: (categories: Category[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (isFirebaseConfigured) {
+    const colRef = collection(db, "users", uid, "categories");
+    const q = query(colRef, orderBy("createdAt", "asc"));
+    let hasAttemptedSeed = false;
+
+    return onSnapshot(
+      q,
+      (snap) => {
+        if (!snap.empty) {
+          onData(
+            snap.docs.map((d) =>
+              mapCategoryDoc(d.id, d.data() as Partial<Category>)
+            )
+          );
+          return;
+        }
+        if (!snap.metadata.fromCache && !hasAttemptedSeed) {
+          hasAttemptedSeed = true;
+          void seedDefaultCategoriesFirestore(uid).catch((err) => {
+            onError?.(err instanceof Error ? err : new Error(String(err)));
+          });
+        }
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  const key = localCategoriesKey(uid);
+  const emit = () => {
+    void loadCategories(uid).then(onData);
+  };
+  emit();
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === key) emit();
+  };
+  const onLocal = (e: Event) => {
+    const detail = (e as CustomEvent<{ key: string }>).detail;
+    if (detail?.key === key) emit();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(LOCAL_STORE_EVENT, onLocal);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(LOCAL_STORE_EVENT, onLocal);
+  };
+}
+
+export function subscribeLogs(
+  uid: string,
+  onData: (logs: ActivityLog[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  if (isFirebaseConfigured) {
+    const colRef = collection(db, "users", uid, "logs");
+    const q = query(colRef, orderBy("createdAt", "desc"));
+    return onSnapshot(
+      q,
+      (snap) => {
+        onData(
+          snap.docs.map((d) =>
+            mapLogDoc(
+              d.id,
+              d.data() as Partial<ActivityLog> & { title?: string }
+            )
+          )
+        );
+      },
+      (err) => onError?.(err)
+    );
+  }
+
+  const key = localLogsKey(uid);
+  const emit = () => {
+    void loadLogs(uid).then(onData);
+  };
+  emit();
+
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === key) emit();
+  };
+  const onLocal = (e: Event) => {
+    const detail = (e as CustomEvent<{ key: string }>).detail;
+    if (detail?.key === key) emit();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(LOCAL_STORE_EVENT, onLocal);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(LOCAL_STORE_EVENT, onLocal);
+  };
+}
+
 export async function createCategory(
   uid: string,
   input: {
@@ -139,10 +300,9 @@ export async function createCategory(
     });
   } else {
     const existing = await loadCategories(uid);
-    localStorage.setItem(
-      localCategoriesKey(uid),
-      JSON.stringify([...existing, cat])
-    );
+    const key = localCategoriesKey(uid);
+    localStorage.setItem(key, JSON.stringify([...existing, cat]));
+    notifyLocalStoreChange(key);
   }
   return cat;
 }
@@ -171,7 +331,9 @@ export async function updateCategory(
     const updated = existing.map((c) =>
       c.id === categoryId ? { ...c, ...cleanPatch } : c
     );
-    localStorage.setItem(localCategoriesKey(uid), JSON.stringify(updated));
+    const key = localCategoriesKey(uid);
+    localStorage.setItem(key, JSON.stringify(updated));
+    notifyLocalStoreChange(key);
   }
 }
 
@@ -183,10 +345,12 @@ export async function deleteCategory(
     await deleteDoc(doc(db, "users", uid, "categories", categoryId));
   } else {
     const existing = await loadCategories(uid);
+    const key = localCategoriesKey(uid);
     localStorage.setItem(
-      localCategoriesKey(uid),
+      key,
       JSON.stringify(existing.filter((c) => c.id !== categoryId))
     );
+    notifyLocalStoreChange(key);
   }
 }
 
@@ -252,8 +416,9 @@ export async function createLogsBatch(
   }));
 
   if (isFirebaseConfigured) {
+    const batch = writeBatch(db);
     for (const log of created) {
-      await setDoc(doc(db, "users", uid, "logs", log.id), {
+      batch.set(doc(db, "users", uid, "logs", log.id), {
         categoryId: log.categoryId,
         categoryName: log.categoryName,
         text: log.text,
@@ -263,12 +428,15 @@ export async function createLogsBatch(
         createdAt: log.createdAt,
       });
     }
+    await batch.commit();
   } else {
     const existing = await loadLogs(uid);
+    const key = localLogsKey(uid);
     localStorage.setItem(
-      localLogsKey(uid),
+      key,
       JSON.stringify([...created.reverse(), ...existing])
     );
+    notifyLocalStoreChange(key);
   }
 
   return created;
@@ -300,7 +468,9 @@ export async function updateLog(
     const updated = existing.map((l) =>
       l.id === logId ? { ...l, ...cleanPatch } : l
     );
-    localStorage.setItem(localLogsKey(uid), JSON.stringify(updated));
+    const key = localLogsKey(uid);
+    localStorage.setItem(key, JSON.stringify(updated));
+    notifyLocalStoreChange(key);
   }
 }
 
@@ -309,9 +479,11 @@ export async function deleteLog(uid: string, logId: string): Promise<void> {
     await deleteDoc(doc(db, "users", uid, "logs", logId));
   } else {
     const existing = await loadLogs(uid);
+    const key = localLogsKey(uid);
     localStorage.setItem(
-      localLogsKey(uid),
+      key,
       JSON.stringify(existing.filter((l) => l.id !== logId))
     );
+    notifyLocalStoreChange(key);
   }
 }
