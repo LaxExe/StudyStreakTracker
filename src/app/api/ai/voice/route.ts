@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
       generationConfig: {
         responseMimeType: "application/json",
       },
-      systemInstruction: `Transcribe the user's audio into 1 to 5 concise highlight items, assign each to the single best-matching categoryId from the provided list, and estimate an effort/impact weight integer from 1 to 10 (1 = very light/quick, 5 = solid normal effort, 10 = intense/major effort).
+      systemInstruction: `Transcribe the user's audio into distinct concise highlight items, assign each to the single best-matching categoryId from the provided list, and estimate an effort/impact weight integer from 1 to 10 (1 = very light/quick, 5 = solid normal effort, 10 = intense/major effort).
 Return ONLY valid JSON:
 {"items":[{"text":"...","categoryId":"...","categoryName":"...","weight":5}]}
 Never invent category IDs.`,
@@ -91,7 +91,7 @@ Never invent category IDs.`,
 
     const items: VoiceHighlightItem[] = (parsed.items || [])
       .filter((item) => item?.text?.trim())
-      .slice(0, 5)
+      .slice(0, 25)
       .map((item) => {
         const matched =
           (item.categoryId && validMap.get(item.categoryId)) ||

@@ -19,53 +19,29 @@ export default function StreakBanner({
   const isAtRisk = currentStreak > 0 && !loggedToday;
 
   const baseColor = activeCategory?.color || "#2da44e";
-  const todayFill = loggedToday
+  const flameColor = loggedToday
     ? getColorForScore(todayAvgWeight, baseColor)
-    : undefined;
-  const isDarkTodayFill = loggedToday && isDarkScore(todayAvgWeight);
+    : isAtRisk
+    ? "#d97706"
+    : "#a8a8a8";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-      {/* Streak Counter */}
-      <div className="flex items-center gap-2.5">
-        <span
-          title={loggedToday ? `Today: ${todayAvgWeight}/10` : undefined}
-          style={
-            loggedToday
-              ? {
-                  backgroundColor: todayFill,
-                  borderColor: "rgba(27,31,35,0.14)",
-                }
-              : undefined
-          }
-          className={`w-7 h-7 rounded-[4px] border flex items-center justify-center shrink-0 transition-colors ${
-            loggedToday
-              ? isDarkTodayFill
-                ? "text-white"
-                : "text-[#171717]"
-              : isAtRisk
-              ? "bg-[#fff8c5] border-[#eac54f] text-[#b45309]"
-              : "bg-white border-[#d8dee4] text-[#737373]"
-          }`}
-        >
-          <Flame
-            className={`w-3.5 h-3.5 ${
-              loggedToday
-                ? isDarkTodayFill
-                  ? "fill-white text-white"
-                  : "fill-[#171717]/80 text-[#171717]"
-                : isAtRisk
-                ? "fill-[#f59e0b] text-[#b45309]"
-                : ""
-            }`}
-          />
-        </span>
+      {/* Unboxed Flame + Clean Streak Readout */}
+      <div className="flex items-center gap-2">
+        <Flame
+          className="w-4 h-4 shrink-0 transition-colors"
+          style={{
+            color: flameColor,
+            fill: loggedToday || isAtRisk ? flameColor : "none",
+          }}
+        />
 
         <div className="flex items-baseline gap-2">
           <span className="text-base font-semibold font-mono text-[#171717]">
             {currentStreak}d
           </span>
-          <span className="text-[11px] font-mono text-[#737373]">
+          <span className="text-[11px] font-mono text-[#8c959f]">
             best {longestStreak}d
           </span>
           {loggedToday && (
@@ -76,8 +52,8 @@ export default function StreakBanner({
         </div>
       </div>
 
-      {/* 7-day Average-Shaded Streak Squares */}
-      <div className="flex items-center gap-1">
+      {/* 7-day Average-Shaded Streak Dots/Squares */}
+      <div className="flex items-center gap-1.5">
         {weekDays.map((day) => {
           const fill = day.completed
             ? getColorForScore(day.avgWeight, baseColor)
@@ -96,22 +72,17 @@ export default function StreakBanner({
               <span
                 style={
                   day.completed
-                    ? {
-                        backgroundColor: fill,
-                        borderColor: day.isToday
-                          ? "#171717"
-                          : "rgba(27,31,35,0.12)",
-                      }
+                    ? { backgroundColor: fill }
                     : undefined
                 }
-                className={`w-6 h-6 rounded-[3px] border flex items-center justify-center transition-colors ${
+                className={`w-5 h-5 rounded-[3px] flex items-center justify-center transition-colors ${
                   day.completed
                     ? dark
                       ? "text-white"
                       : "text-[#171717]"
                     : day.isToday
-                    ? "bg-white border-[#171717] border-dashed"
-                    : "bg-[#f0f2f4] border-transparent"
+                    ? "bg-[#ebedf0] ring-1 ring-[#171717]"
+                    : "bg-[#ebedf0]"
                 }`}
               >
                 {day.completed && <Check className="w-3 h-3 stroke-[3]" />}
