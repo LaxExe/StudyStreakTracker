@@ -9,7 +9,7 @@ import {
 
 interface PlantIllustrationProps {
   colorHex: string;
-  growth: number; // 0..100
+  growth: number; // 0..Infinity (unbounded; grows infinitely taller past 100%)
   dead?: boolean;
   size?: number;
 }
@@ -22,8 +22,9 @@ export default function PlantIllustration({
 }: PlantIllustrationProps) {
   const uid = useId().replace(/:/g, "");
   const { species } = getPlantSpeciesForColor(colorHex);
-  const clamped = Math.max(0, Math.min(100, growth));
-  const score = Math.max(1, Math.min(10, clamped / 10));
+  const safeGrowth = Math.max(0, growth);
+  const baseGrowth = Math.min(100, safeGrowth);
+  const score = Math.max(1, Math.min(10, safeGrowth / 10));
 
   const pale = getColorForScore(1.5, colorHex);
   const light = getColorForScore(3, colorHex);
@@ -31,22 +32,28 @@ export default function PlantIllustration({
   const mid = getColorForScore(7.2, colorHex);
   const deep = getColorForScore(9.5, colorHex);
 
-  // Smooth growth scale: seed/sprout starts small (0.36) and grows taller each day to 1.0
-  const scale = dead ? 1 : 0.36 + (clamped / 100) * 0.64;
+  // Smooth growth scale: seed/sprout starts small (0.36) and reaches 1.0 at 100%.
+  // Past 100%, the plant keeps growing infinitely taller via vertical stem/canopy extension.
+  const scale = dead ? 1 : 0.36 + (baseGrowth / 100) * 0.64;
+  const extraHeight = !dead && safeGrowth > 100 ? (safeGrowth - 100) * 0.55 : 0;
+  const totalViewHeight = 180 + extraHeight;
+  const svgHeight = Math.round(size * (totalViewHeight / 180));
   const isBonsai = species === "bonsai";
+  const soilY = isBonsai ? 137 : 123;
+  const roundedGrowthLabel = Math.round(safeGrowth * 10) / 10;
 
   return (
     <svg
       width={size}
-      height={size}
-      viewBox="0 0 180 180"
+      height={svgHeight}
+      viewBox={`0 ${-extraHeight} 180 ${totalViewHeight}`}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className="shrink-0 select-none overflow-visible"
       aria-label={
         dead
           ? `Withered ${species} plant`
-          : `${species} plant at ${clamped}% growth`
+          : `${species} plant at ${roundedGrowthLabel}% growth`
       }
     >
       <defs>
@@ -173,52 +180,67 @@ export default function PlantIllustration({
 
       {/* Botanical Plant Body */}
       {dead ? (
-        renderWithered(isBonsai ? 137 : 123)
+        renderWithered(soilY)
       ) : (
         <g
           style={{
-            transformOrigin: `90px ${isBonsai ? 137 : 123}px`,
+            transformOrigin: `90px ${soilY}px`,
             transform: `scale(${scale})`,
             transition: "transform 520ms cubic-bezier(0.16, 1, 0.3, 1)",
           }}
         >
-          {clamped === 0 ? (
-            /* Detailed germinating seed */
-            <g>
-              <ellipse
-                cx="90"
-                cy={isBonsai ? 132 : 118}
-                rx="7"
-                ry="4.5"
-                fill={light}
-                stroke={deep}
-                strokeWidth="1.5"
-              />
-              <path
-                d={`M90 ${isBonsai ? 128 : 114} C90 ${isBonsai ? 121 : 107} 94 ${isBonsai ? 118 : 104} 98 ${isBonsai ? 118 : 104}`}
-                stroke={deep}
-                strokeWidth="1.6"
-                strokeLinecap="round"
-              />
-              <path
-                d={`M95 ${isBonsai ? 119 : 105} C99 ${isBonsai ? 115 : 101} 102 ${isBonsai ? 117 : 103} 100 ${isBonsai ? 121 : 107} C98 ${isBonsai ? 121 : 107} 96 ${isBonsai ? 120 : 106} 95 ${isBonsai ? 119 : 105} Z`}
-                fill={main}
-                stroke={deep}
-                strokeWidth="1"
-              />
-            </g>
-          ) : (
-            renderSpecies(
+          {extraHeight > 0 &&
+            renderInfiniteExtension(
               species,
-              clamped,
+              soilY,
+              extraHeight,
               pale,
               light,
               main,
               mid,
               deep,
               `url(#leaf-${uid})`
-            )
-          )}
+            )}
+
+          <g transform={extraHeight > 0 ? `translate(0 ${-extraHeight})` : undefined}>
+            {safeGrowth === 0 ? (
+              /* Detailed germinating seed */
+              <g>
+                <ellipse
+                  cx="90"
+                  cy={isBonsai ? 132 : 118}
+                  rx="7"
+                  ry="4.5"
+                  fill={light}
+                  stroke={deep}
+                  strokeWidth="1.5"
+                />
+                <path
+                  d={`M90 ${isBonsai ? 128 : 114} C90 ${isBonsai ? 121 : 107} 94 ${isBonsai ? 118 : 104} 98 ${isBonsai ? 118 : 104}`}
+                  stroke={deep}
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={`M95 ${isBonsai ? 119 : 105} C99 ${isBonsai ? 115 : 101} 102 ${isBonsai ? 117 : 103} 100 ${isBonsai ? 121 : 107} C98 ${isBonsai ? 121 : 107} 96 ${isBonsai ? 120 : 106} 95 ${isBonsai ? 119 : 105} Z`}
+                  fill={main}
+                  stroke={deep}
+                  strokeWidth="1"
+                />
+              </g>
+            ) : (
+              renderSpecies(
+                species,
+                safeGrowth,
+                pale,
+                light,
+                main,
+                mid,
+                deep,
+                `url(#leaf-${uid})`
+              )
+            )}
+          </g>
         </g>
       )}
     </svg>
@@ -752,5 +774,175 @@ function renderSpecies(
           )}
         </g>
       );
+  }
+}
+
+/**
+ * Renders the vertical stem/trunk extension and repeating foliage tiers
+ * when growth exceeds 100%, allowing every plant species to grow infinitely taller.
+ */
+function renderInfiniteExtension(
+  species: PlantSpecies,
+  soilY: number,
+  extraHeight: number,
+  pale: string,
+  light: string,
+  main: string,
+  mid: string,
+  deep: string,
+  grad: string
+) {
+  const topY = soilY - extraHeight;
+  const step = 22;
+  const tierCount = Math.floor(extraHeight / step);
+  const tiers = Array.from({ length: tierCount }, (_, i) => soilY - (i + 1) * step + 8);
+
+  switch (species) {
+    case "bamboo":
+      return (
+        <g>
+          {/* Left, right, and central bamboo culm extensions */}
+          <rect x="64" y={topY - 2} width="10" height={extraHeight + 4} fill={light} stroke={deep} strokeWidth="1.3" />
+          <rect x="105" y={topY - 2} width="9" height={extraHeight + 4} fill={pale} stroke={deep} strokeWidth="1.3" />
+          <rect x="83" y={topY - 2} width="13" height={extraHeight + 4} fill={grad} stroke={deep} strokeWidth="1.5" />
+          <line x1="87" y1={topY} x2="87" y2={soilY} stroke="rgba(255,255,255,0.45)" strokeWidth="2" />
+          {tiers.map((y, idx) => (
+            <g key={`ext-bam-${idx}`}>
+              <line x1="81" y1={y} x2="98" y2={y} stroke={deep} strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="62.5" y1={y + 4} x2="75.5" y2={y + 4} stroke={deep} strokeWidth="1.8" strokeLinecap="round" />
+              <line x1="103.5" y1={y - 3} x2="115.5" y2={y - 3} stroke={deep} strokeWidth="1.6" strokeLinecap="round" />
+              {idx % 2 === 0 ? (
+                <path d={`M64 ${y + 4} C50 ${y} 38 ${y - 7} 31 ${y - 14} C42 ${y - 12} 54 ${y - 5} 64 ${y + 2} Z`} fill={main} stroke={deep} strokeWidth="1" />
+              ) : (
+                <path d={`M114 ${y - 3} C128 ${y - 7} 140 ${y - 14} 147 ${y - 21} C136 ${y - 19} 124 ${y - 12} 114 ${y - 5} Z`} fill={mid} stroke={deep} strokeWidth="1" />
+              )}
+            </g>
+          ))}
+        </g>
+      );
+
+    case "bonsai":
+      return (
+        <g>
+          {/* Anchored nebari roots at soil */}
+          <path d={`M72 ${soilY} C78 ${soilY - 7} 84 ${soilY - 9} 90 ${soilY - 7} C96 ${soilY - 9} 102 ${soilY - 7} 108 ${soilY}`} stroke="#52525b" strokeWidth="4" strokeLinecap="round" />
+          {/* Tall winding bonsai trunk extension */}
+          <path
+            d={`M90 ${soilY - 2} C${84} ${soilY - extraHeight * 0.35} ${96} ${soilY - extraHeight * 0.7} 90 ${topY - 2}`}
+            stroke="#3f3f46"
+            strokeWidth="8.5"
+            strokeLinecap="round"
+            fill="none"
+          />
+          {tiers.map((y, idx) => {
+            const left = idx % 2 === 0;
+            const bx = left ? 58 : 122;
+            return (
+              <g key={`ext-bon-${idx}`}>
+                <path
+                  d={`M90 ${y + 4} Q${left ? 74 : 106} ${y} ${bx} ${y - 4}`}
+                  stroke="#3f3f46"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <ellipse cx={bx} cy={y - 6} rx="18" ry="8" fill={deep} />
+                <ellipse cx={bx + (left ? -3 : 3)} cy={y - 9} rx="13" ry="6.5" fill={main} stroke={deep} strokeWidth="1" />
+                <ellipse cx={bx} cy={y - 11} rx="8" ry="3.5" fill={light} opacity="0.7" />
+              </g>
+            );
+          })}
+        </g>
+      );
+
+    case "fern":
+      return (
+        <g>
+          <path d={`M90 ${soilY} V${topY - 2}`} stroke={deep} strokeWidth="2.5" strokeLinecap="round" />
+          {tiers.map((y, idx) => (
+            <g key={`ext-fern-${idx}`}>
+              <path
+                d={`M90 ${y} C76 ${y - 6} 64 ${y - 3} 56 ${y - 10} C67 ${y - 14} 80 ${y - 8} 90 ${y - 2} Z`}
+                fill={idx % 2 === 0 ? main : light}
+                stroke={deep}
+                strokeWidth="0.95"
+              />
+              <path
+                d={`M90 ${y} C104 ${y - 6} 116 ${y - 3} 124 ${y - 10} C113 ${y - 14} 100 ${y - 8} 90 ${y - 2} Z`}
+                fill={idx % 2 === 0 ? mid : main}
+                stroke={deep}
+                strokeWidth="0.95"
+              />
+            </g>
+          ))}
+        </g>
+      );
+
+    case "lavender":
+      return (
+        <g>
+          <path d={`M86 ${soilY} V${topY - 2}`} stroke="#1f883d" strokeWidth="1.8" strokeLinecap="round" />
+          <path d={`M90 ${soilY} V${topY - 2}`} stroke="#1f883d" strokeWidth="2.1" strokeLinecap="round" />
+          <path d={`M94 ${soilY} V${topY - 2}`} stroke="#1f883d" strokeWidth="1.8" strokeLinecap="round" />
+          {tiers.map((y, idx) => (
+            <g key={`ext-lav-${idx}`}>
+              <circle cx="90" cy={y + 2} r="2.2" fill="#2da44e" />
+              <ellipse cx="83" cy={y} rx="3.8" ry="2.4" transform={`rotate(-22 83 ${y})`} fill={idx % 2 === 0 ? main : light} stroke={deep} strokeWidth="0.7" />
+              <ellipse cx="97" cy={y + 1} rx="3.8" ry="2.4" transform={`rotate(22 97 ${y + 1})`} fill={idx % 2 === 0 ? deep : mid} stroke={deep} strokeWidth="0.7" />
+            </g>
+          ))}
+        </g>
+      );
+
+    case "agave":
+      return (
+        <g>
+          {/* Towering agave flower stalk (quiote) with stacked bract blades */}
+          <path d={`M90 ${soilY} V${topY - 2}`} stroke={deep} strokeWidth="4.5" strokeLinecap="round" />
+          <path d={`M89 ${soilY} V${topY - 2}`} stroke={light} strokeWidth="1.4" strokeLinecap="round" opacity="0.65" />
+          {tiers.map((y, idx) => (
+            <g key={`ext-ag-${idx}`}>
+              <path d={`M89 ${y} L62 ${y - 12} C73 ${y - 10} 82 ${y - 5} 89 ${y + 4} Z`} fill={idx % 2 === 0 ? main : light} stroke={deep} strokeWidth="1.1" strokeLinejoin="round" />
+              <path d={`M91 ${y} L118 ${y - 12} C107 ${y - 10} 98 ${y - 5} 91 ${y + 4} Z`} fill={idx % 2 === 0 ? mid : main} stroke={deep} strokeWidth="1.1" strokeLinejoin="round" />
+            </g>
+          ))}
+        </g>
+      );
+
+    case "sunflower":
+    case "tulip":
+    case "lotus":
+    default: {
+      const stemWidth = species === "sunflower" ? 4.6 : species === "tulip" ? 4 : 3.2;
+      const stemStroke = species === "lotus" ? "#14532d" : "#1f883d";
+      return (
+        <g>
+          <path d={`M90 ${soilY} V${topY - 2}`} stroke={stemStroke} strokeWidth={stemWidth} strokeLinecap="round" />
+          <path d={`M88.8 ${soilY} V${topY - 2}`} stroke="#9be9a8" strokeWidth="1.2" strokeLinecap="round" opacity="0.6" />
+          {tiers.map((y, idx) => {
+            const left = idx % 2 === 0;
+            return left ? (
+              <path
+                key={`ext-st-${idx}`}
+                d={`M89 ${y} C72 ${y} 60 ${y - 8} 56 ${y - 18} C69 ${y - 19} 81 ${y - 11} 89 ${y - 4} Z`}
+                fill="#9be9a8"
+                stroke="#14532d"
+                strokeWidth="1.2"
+                strokeLinejoin="round"
+              />
+            ) : (
+              <path
+                key={`ext-st-${idx}`}
+                d={`M91 ${y} C108 ${y} 120 ${y - 8} 124 ${y - 18} C111 ${y - 19} 99 ${y - 11} 91 ${y - 4} Z`}
+                fill="#40c463"
+                stroke="#14532d"
+                strokeWidth="1.2"
+                strokeLinejoin="round"
+              />
+            );
+          })}
+        </g>
+      );
+    }
   }
 }

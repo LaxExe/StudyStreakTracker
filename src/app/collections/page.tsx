@@ -15,6 +15,9 @@ import {
   Collection,
   CollectionSession,
   computeCollectionPlantState,
+  DAILY_MISS_SHRINK_PCT,
+  DAILY_TARGET_GROWTH_PCT,
+  formatGrowthPercent,
   formatHoursCompact,
 } from "@/types/collection";
 import {
@@ -342,9 +345,15 @@ export default function CollectionsPage() {
                 const barColor = state.dead
                   ? "#a8a29e"
                   : getColorForScore(
-                      Math.max(1, state.growth / 10),
+                      Math.max(1, Math.min(10, state.growth / 10)),
                       col.color
                     );
+                const tierFill =
+                  state.dead || state.growth <= 0
+                    ? 0
+                    : state.growth % 100 === 0
+                    ? 100
+                    : Math.max(4, state.growth % 100);
 
                 return (
                   <div
@@ -374,7 +383,7 @@ export default function CollectionsPage() {
                               : ""}
                           </span>
                           <span className="text-xs font-mono text-[#a8a8a8]">
-                            {state.dead ? "0%" : `${state.growth}%`}
+                            {state.dead ? "0%" : formatGrowthPercent(state.growth)}
                           </span>
                         </div>
 
@@ -394,9 +403,7 @@ export default function CollectionsPage() {
                         <div
                           className="h-full transition-all duration-500 ease-out"
                           style={{
-                            width: state.dead
-                              ? "0%"
-                              : `${Math.max(4, state.growth)}%`,
+                            width: `${tierFill}%`,
                             backgroundColor: barColor,
                           }}
                         />
@@ -409,17 +416,18 @@ export default function CollectionsPage() {
                           </span>
                         ) : state.loggedToday ? (
                           <span className="text-[#1f883d]">
-                            Recorded today · {col.maxDailyHours}h = 100%
+                            Recorded today · +{formatGrowthPercent(state.todayGain)}
                           </span>
                         ) : state.shrinking ? (
                           <span className="text-[#9a6700]">
-                            Missed {state.consecutiveMissed}d ·{" "}
-                            {state.daysUntilDeath}d left (7d limit)
+                            Shrinking (-{DAILY_MISS_SHRINK_PCT}%/d) · missed{" "}
+                            {state.consecutiveMissed}d · {state.daysUntilDeath}d
+                            left
                           </span>
                         ) : (
                           <span>
                             Record a time-lapse to grow · {col.maxDailyHours}h =
-                            100%
+                            +{DAILY_TARGET_GROWTH_PCT}%/day
                           </span>
                         )}
                       </p>
