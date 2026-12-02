@@ -18,6 +18,7 @@ import {
   computeCollectionPlantState,
   DAILY_MISS_SHRINK_PCT,
   DAILY_TARGET_GROWTH_PCT,
+  formatDurationShort,
   formatGrowthPercent,
   formatHoursCompact,
 } from "@/types/collection";
@@ -217,6 +218,7 @@ export default function CollectionsPage() {
     videoUrl: string;
     localBlobKey: string;
     sizeBytes: number;
+    breakSeconds: number;
   }) => {
     if (!user || !activeCollection) return;
     const todayStr = toLocalDateString();
@@ -484,9 +486,22 @@ export default function CollectionsPage() {
                           <span className="text-[#cf222e]">
                             Withered (missed 7d) · record to grow a new plant
                           </span>
+                        ) : state.shrinkingFromBreaks ? (
+                          <span className="text-[#cf222e]">
+                            Shrinking today (-
+                            {formatGrowthPercent(Math.abs(state.todayGain))}) ·{" "}
+                            {formatDurationShort(state.todayBreakSeconds)} break
+                            exceeded study
+                          </span>
                         ) : state.loggedToday ? (
                           <span className="text-[#1f883d]">
-                            Recorded today · +{formatGrowthPercent(state.todayGain)}
+                            Recorded today · +
+                            {formatGrowthPercent(state.todayGain)}
+                            {state.todayBreakSeconds > 0
+                              ? ` · ${formatDurationShort(
+                                  state.todayBreakSeconds
+                                )} break`
+                              : ""}
                           </span>
                         ) : state.shrinking ? (
                           <span className="text-[#9a6700]">

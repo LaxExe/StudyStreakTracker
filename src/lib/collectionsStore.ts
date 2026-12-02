@@ -63,6 +63,9 @@ function mapSessionDoc(
         durationSeconds: seg?.durationSeconds || 0,
         videoDurationSeconds: seg?.videoDurationSeconds || 1,
         sizeBytes: seg?.sizeBytes || 0,
+        ...(typeof seg?.breakSeconds === "number" && seg.breakSeconds > 0
+          ? { breakSeconds: Math.round(seg.breakSeconds) }
+          : {}),
         createdAt: seg?.createdAt || data.createdAt || Date.now(),
       }))
     : undefined;
@@ -76,6 +79,9 @@ function mapSessionDoc(
     videoUrl: data.videoUrl || "",
     localBlobKey: data.localBlobKey || "",
     sizeBytes: data.sizeBytes || 0,
+    ...(typeof data.breakSeconds === "number" && data.breakSeconds > 0
+      ? { breakSeconds: Math.round(data.breakSeconds) }
+      : {}),
     ...(segments && segments.length > 0 ? { segments } : {}),
     createdAt: data.createdAt || Date.now(),
   };
@@ -329,12 +335,14 @@ export async function createCollectionSession(
   input: Omit<CollectionSession, "id" | "createdAt" | "segments">
 ): Promise<CollectionSession> {
   const now = Date.now();
+  const cleanBreak = Math.max(0, Math.round(input.breakSeconds || 0));
   const firstSegment: CollectionVideoSegment = {
     videoUrl: input.videoUrl,
     localBlobKey: input.localBlobKey,
     durationSeconds: Math.max(300, Math.round(input.durationSeconds)),
     videoDurationSeconds: Math.max(1, Math.round(input.videoDurationSeconds)),
     sizeBytes: Math.max(0, Math.round(input.sizeBytes)),
+    ...(cleanBreak > 0 ? { breakSeconds: cleanBreak } : {}),
     createdAt: now,
   };
   const session: CollectionSession = {
@@ -346,6 +354,7 @@ export async function createCollectionSession(
     videoUrl: firstSegment.videoUrl,
     localBlobKey: firstSegment.localBlobKey,
     sizeBytes: firstSegment.sizeBytes,
+    ...(cleanBreak > 0 ? { breakSeconds: cleanBreak } : {}),
     segments: [firstSegment],
     createdAt: now,
   };
@@ -359,6 +368,7 @@ export async function createCollectionSession(
       videoUrl: session.videoUrl,
       localBlobKey: session.localBlobKey,
       sizeBytes: session.sizeBytes,
+      breakSeconds: cleanBreak,
       segments: session.segments,
       createdAt: session.createdAt,
     });
@@ -384,6 +394,7 @@ export async function appendCollectionSessionSegment(
   const addedDuration = Math.max(10, Math.round(input.durationSeconds));
   const addedVideoDuration = Math.max(1, Math.round(input.videoDurationSeconds));
   const addedSize = Math.max(0, Math.round(input.sizeBytes));
+  const addedBreak = Math.max(0, Math.round(input.breakSeconds || 0));
 
   const newSegment: CollectionVideoSegment = {
     videoUrl: input.videoUrl,
@@ -391,6 +402,7 @@ export async function appendCollectionSessionSegment(
     durationSeconds: addedDuration,
     videoDurationSeconds: addedVideoDuration,
     sizeBytes: addedSize,
+    ...(addedBreak > 0 ? { breakSeconds: addedBreak } : {}),
     createdAt: Date.now(),
   };
 
@@ -400,12 +412,14 @@ export async function appendCollectionSessionSegment(
   const nextVideoDuration =
     existingSession.videoDurationSeconds + addedVideoDuration;
   const nextSizeBytes = existingSession.sizeBytes + addedSize;
+  const nextBreakSeconds = (existingSession.breakSeconds || 0) + addedBreak;
 
   const updated: CollectionSession = {
     ...existingSession,
     durationSeconds: nextDuration,
     videoDurationSeconds: nextVideoDuration,
     sizeBytes: nextSizeBytes,
+    breakSeconds: nextBreakSeconds,
     segments: nextSegments,
   };
 
@@ -416,6 +430,7 @@ export async function appendCollectionSessionSegment(
         durationSeconds: nextDuration,
         videoDurationSeconds: nextVideoDuration,
         sizeBytes: nextSizeBytes,
+        breakSeconds: nextBreakSeconds,
         segments: nextSegments,
       }
     );

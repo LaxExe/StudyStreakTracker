@@ -49,6 +49,7 @@ rules_version = '2';
 //   - collectionId: string (required, 1..100 chars) - Reference to collection ID
 //   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
 //   - durationSeconds: number (required, 300..604800 inclusive) - Real elapsed work seconds (up to 7 days across resumed parts)
+//   - breakSeconds: number (optional, 0..604800 inclusive) - Total break time logged during the session
 //   - videoDurationSeconds: number (required, 1..36000 inclusive) - Compressed time-lapse duration
 //   - videoUrl: string (required, 0..500 chars) - Hosted video URL or empty string
 //   - localBlobKey: string (required, 0..120 chars) - IndexedDB local blob key or empty string
@@ -210,6 +211,7 @@ service cloud.firestore {
                'collectionId',
                'date',
                'durationSeconds',
+               'breakSeconds',
                'videoDurationSeconds',
                'videoUrl',
                'localBlobKey',
@@ -230,6 +232,8 @@ service cloud.firestore {
              isValidString(data.collectionId, 1, 100) &&
              isValidCalendarDate(data.date) &&
              isNumberInRange(data.durationSeconds, 300, 604800) &&
+             (!('breakSeconds' in data) ||
+              isNumberInRange(data.breakSeconds, 0, 604800)) &&
              isNumberInRange(data.videoDurationSeconds, 1, 36000) &&
              isValidString(data.videoUrl, 0, 500) &&
              isValidString(data.localBlobKey, 0, 120) &&

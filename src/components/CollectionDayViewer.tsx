@@ -129,6 +129,9 @@ function SessionVideoCard({
           <span className="text-[#525252]">
             {formatDurationShort(session.durationSeconds)} →{" "}
             {session.videoDurationSeconds}s
+            {session.breakSeconds && session.breakSeconds > 0
+              ? ` · ${formatDurationShort(session.breakSeconds)} break`
+              : ""}
           </span>
 
           {segments.length > 1 && (
@@ -219,6 +222,10 @@ export default function CollectionDayViewer({
     .sort((a, b) => b.createdAt - a.createdAt);
 
   const totalSec = daySessions.reduce((acc, s) => acc + s.durationSeconds, 0);
+  const totalBreakSec = daySessions.reduce(
+    (acc, s) => acc + (s.breakSeconds || 0),
+    0
+  );
 
   return (
     <section className="pt-4 border-t border-[#ebebeb] space-y-2">
@@ -227,7 +234,13 @@ export default function CollectionDayViewer({
           {formatDateHeading(selectedDate)}
         </span>
         <span className="text-[11px] font-mono text-[#a8a8a8]">
-          {daySessions.length > 0 ? formatDurationShort(totalSec) : "0"}
+          {daySessions.length > 0
+            ? `${formatDurationShort(totalSec)}${
+                totalBreakSec > 0
+                  ? ` · ${formatDurationShort(totalBreakSec)} break`
+                  : ""
+              }`
+            : "0"}
         </span>
       </div>
 

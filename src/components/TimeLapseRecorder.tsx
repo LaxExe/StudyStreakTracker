@@ -19,6 +19,7 @@ import {
   CollectionSession,
   CollectionVideoSegment,
   formatDurationShort,
+  getSessionSegments,
 } from "@/types/collection";
 import {
   clearDraftBuffer,
@@ -29,6 +30,7 @@ import {
 
 const MIN_SESSION_SECONDS = 300; // 5 minutes minimum for new recordings
 const MIN_APPEND_SECONDS = 10; // 10 seconds minimum when adding onto an existing recording
+const LONG_BREAK_THRESHOLD_SECONDS = 30 * 60; // 30 minutes gap prompts "long break vs doing something else"
 const CAPTURE_INTERVAL_MS = 4000; // 1 frame every 4s => 120x speed at 30fps (2 min real = 1 sec video)
 const FRAME_PULSE_MS = 40;
 const CANVAS_W = 320;
@@ -44,6 +46,7 @@ interface TimeLapseRecorderProps {
     videoUrl: string;
     localBlobKey: string;
     sizeBytes: number;
+    breakSeconds: number;
   }) => Promise<void>;
   onSessionAppended?: (
     session: CollectionSession,
@@ -93,7 +96,9 @@ export default function TimeLapseRecorder({
   const [status, setStatus] = useState<
     "idle" | "recording" | "paused" | "too_short" | "preview" | "uploading"
   >("idle");
-  const [breakSeconds, setBreakSeconds] = useState(0);
+  const [breakSeconds, setBreakSeconds] = useState(0); // current pause duration
+  const [totalBreakSeconds, setTotalBreakSeconds] = useState(0); // cumulative break seconds logged this clip
+  const [pendingGapSeconds, setPendingGapSeconds] = useState<number | null>(null);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [frameCount, setFrameCount] = useState(0);
@@ -102,6 +107,7 @@ export default function TimeLapseRecorder({
   const [error, setError] = useState<string | null>(null);
   const [recoveredDraft, setRecoveredDraft] = useState<{
     elapsedSeconds: number;
+    breakSeconds: number;
     blob: Blob;
     targetSessionId?: string;
   } | null>(null);
@@ -114,12 +120,18 @@ export default function TimeLapseRecorder({
   const mimeRef = useRef<string>("video/webm");
   const startTimeRef = useRef<number>(0);
   const elapsedBeforePauseRef = useRef<number>(0);
+  const totalBreakSecondsRef = useRef<number>(0);
   const clockTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const captureTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const breakTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const breakStartRef = useRef<number>(0);
   const isPausedRef = useRef<boolean>(false);
+
+  // Reset long-break gap prompt whenever the user switches resume target
+  useEffect(() => {
+    setPendingGapSeconds(null);
+  }, [resumeSession?.id]);
 
   // Check for an interrupted crash-recovered recording for this collection
   useEffect(() => {
@@ -138,6 +150,7 @@ export default function TimeLapseRecorder({
         const blob = new Blob(buf.chunks, { type: buf.mimeType || "video/webm" });
         setRecoveredDraft({
           elapsedSeconds: buf.elapsedSeconds,
+          breakSeconds: buf.breakSeconds || 0,
           blob,
           targetSessionId: buf.targetSessionId,
         });
@@ -157,11 +170,16 @@ export default function TimeLapseRecorder({
         : elapsedBeforePauseRef.current +
           Math.floor((Date.now() - startTimeRef.current) / 1000);
       if (secs <= 0) return;
+      const activeBreak =
+        isPausedRef.current && breakStartRef.current > 0
+          ? Math.floor((Date.now() - breakStartRef.current) / 1000)
+          : 0;
       void saveDraftBuffer({
         collectionId: collection.id,
         targetSessionId: resumeSession?.id,
         startedAt: startTimeRef.current,
         elapsedSeconds: secs,
+        breakSeconds: totalBreakSecondsRef.current + activeBreak,
         mimeType: mimeRef.current,
         chunks: [...chunksRef.current],
       });
@@ -208,6 +226,14 @@ export default function TimeLapseRecorder({
       : elapsedBeforePauseRef.current +
         Math.floor((Date.now() - startTimeRef.current) / 1000);
 
+  const getCurrentTotalBreak = () => {
+    const activePause =
+      isPausedRef.current && breakStartRef.current > 0
+        ? Math.floor((Date.now() - breakStartRef.current) / 1000)
+        : 0;
+    return totalBreakSecondsRef.current + activePause;
+  };
+
   const persistDraft = (secs: number) => {
     if (chunksRef.current.length === 0) return;
     void saveDraftBuffer({
@@ -215,9 +241,22 @@ export default function TimeLapseRecorder({
       targetSessionId: resumeSession?.id,
       startedAt: startTimeRef.current,
       elapsedSeconds: secs,
+      breakSeconds: getCurrentTotalBreak(),
       mimeType: mimeRef.current,
       chunks: [...chunksRef.current],
     });
+  };
+
+  const commitActiveBreakIfPaused = () => {
+    if (isPausedRef.current && breakStartRef.current > 0) {
+      const pauseDur = Math.max(
+        0,
+        Math.floor((Date.now() - breakStartRef.current) / 1000)
+      );
+      totalBreakSecondsRef.current += pauseDur;
+      setTotalBreakSeconds(totalBreakSecondsRef.current);
+      breakStartRef.current = 0;
+    }
   };
 
   const handlePauseClick = () => {
@@ -238,9 +277,30 @@ export default function TimeLapseRecorder({
   };
 
   const handleResumeFromBreak = () => {
+    commitActiveBreakIfPaused();
     stopBreakTimer();
     setBreakSeconds(0);
     void startRecording(true);
+  };
+
+  const handleStartClick = () => {
+    if (resumeSession) {
+      const segs = getSessionSegments(resumeSession);
+      const lastSavedAt =
+        segs[segs.length - 1]?.createdAt || resumeSession.createdAt;
+      const gapSecs = Math.max(0, Math.floor((Date.now() - lastSavedAt) / 1000));
+      if (gapSecs >= LONG_BREAK_THRESHOLD_SECONDS) {
+        setPendingGapSeconds(gapSecs);
+        return;
+      }
+    }
+    void startRecording(false, 0);
+  };
+
+  const handleGapChoice = (countAsLongBreak: boolean) => {
+    const addedBreak = countAsLongBreak && pendingGapSeconds ? pendingGapSeconds : 0;
+    setPendingGapSeconds(null);
+    void startRecording(false, addedBreak);
   };
 
   const captureSingleFrame = () => {
@@ -268,7 +328,7 @@ export default function TimeLapseRecorder({
     }
   };
 
-  const startRecording = async (resumeExisting = false) => {
+  const startRecording = async (resumeExisting = false, initialBreakSeconds = 0) => {
     setError(null);
     setRecoveredDraft(null);
 
@@ -332,6 +392,8 @@ export default function TimeLapseRecorder({
 
         elapsedBeforePauseRef.current = 0;
         setElapsedSeconds(0);
+        totalBreakSecondsRef.current = initialBreakSeconds;
+        setTotalBreakSeconds(initialBreakSeconds);
       }
 
       startTimeRef.current = Date.now();
@@ -356,6 +418,7 @@ export default function TimeLapseRecorder({
   };
 
   const handleStopClick = () => {
+    commitActiveBreakIfPaused();
     const currentElapsed = getCurrentElapsed();
     elapsedBeforePauseRef.current = currentElapsed;
     isPausedRef.current = true;
@@ -409,7 +472,11 @@ export default function TimeLapseRecorder({
     stopAllTimers();
     stopBreakTimer();
     isPausedRef.current = false;
+    breakStartRef.current = 0;
+    totalBreakSecondsRef.current = 0;
     setBreakSeconds(0);
+    setTotalBreakSeconds(0);
+    setPendingGapSeconds(null);
     try {
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.onstop = null;
@@ -471,6 +538,7 @@ export default function TimeLapseRecorder({
           videoUrl,
           localBlobKey,
           sizeBytes: finalBlob.size,
+          breakSeconds: totalBreakSecondsRef.current,
         });
       } else {
         await onSessionSaved({
@@ -479,6 +547,7 @@ export default function TimeLapseRecorder({
           videoUrl,
           localBlobKey,
           sizeBytes: finalBlob.size,
+          breakSeconds: totalBreakSecondsRef.current,
         });
       }
 
@@ -493,6 +562,8 @@ export default function TimeLapseRecorder({
     if (!recoveredDraft) return;
     const url = URL.createObjectURL(recoveredDraft.blob);
     setElapsedSeconds(recoveredDraft.elapsedSeconds);
+    totalBreakSecondsRef.current = recoveredDraft.breakSeconds;
+    setTotalBreakSeconds(recoveredDraft.breakSeconds);
     setFinalBlob(recoveredDraft.blob);
     setPreviewUrl(url);
     setRecoveredDraft(null);
@@ -607,21 +678,52 @@ export default function TimeLapseRecorder({
 
         {status === "idle" && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center">
-            <button
-              type="button"
-              onClick={() => void startRecording(false)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[6px] transition-all active:scale-95 cursor-pointer"
-            >
-              <Camera className="w-4 h-4" />
-              <span>
-                {isAppending
-                  ? `Resume ${collection.name}`
-                  : `Start ${collection.name}`}
-              </span>
-            </button>
-            <span className="text-[11px] font-mono text-[#a8a8a8]">
-              2 min work = 1 sec video
-            </span>
+            {pendingGapSeconds !== null ? (
+              <div className="space-y-2.5 max-w-xs">
+                <p className="text-xs text-white font-medium">
+                  {formatDurationShort(pendingGapSeconds)} since last clip
+                </p>
+                <p className="text-[11px] font-mono text-[#d4d4d4]">
+                  Were you on a long break or doing something else?
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleGapChoice(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#9a6700] hover:bg-[#7d5300] rounded-[6px] transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Coffee className="w-3.5 h-3.5" />
+                    <span>Long break (+{formatDurationShort(pendingGapSeconds)})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleGapChoice(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[6px] transition-all active:scale-95 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Doing something else</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleStartClick}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[6px] transition-all active:scale-95 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>
+                    {isAppending
+                      ? `Resume ${collection.name}`
+                      : `Start ${collection.name}`}
+                  </span>
+                </button>
+                <span className="text-[11px] font-mono text-[#a8a8a8]">
+                  2 min work = 1 sec video
+                </span>
+              </>
+            )}
           </div>
         )}
 
@@ -641,6 +743,9 @@ export default function TimeLapseRecorder({
             </span>
             <span className="px-2 py-0.5 rounded-[4px] bg-black/70 text-[#d4d4d4]">
               {frameCount}f · ~{Math.max(1, Math.round(elapsedSeconds / 120))}s
+              {totalBreakSeconds > 0
+                ? ` · ${formatDurationShort(totalBreakSeconds)} break`
+                : ""}
             </span>
           </div>
         )}
@@ -662,6 +767,9 @@ export default function TimeLapseRecorder({
               <span className="text-xs font-medium">On break</span>
               <span className="text-[11px] font-mono text-[#d4d4d4]">
                 {formatClock(breakSeconds)}
+                {totalBreakSeconds > 0
+                  ? ` · ${formatDurationShort(totalBreakSeconds + breakSeconds)} total`
+                  : ""}
               </span>
             </div>
           </>
@@ -769,8 +877,11 @@ export default function TimeLapseRecorder({
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-mono text-[#525252]">
             {formatDurationShort(elapsedSeconds)} →{" "}
-            {Math.max(1, Math.round(elapsedSeconds / 120))}s ·{" "}
-            {formatBytes(finalBlob.size)}
+            {Math.max(1, Math.round(elapsedSeconds / 120))}s
+            {totalBreakSeconds > 0
+              ? ` · ${formatDurationShort(totalBreakSeconds)} break`
+              : ""}{" "}
+            · {formatBytes(finalBlob.size)}
           </span>
           <div className="flex items-center gap-1.5">
             <button

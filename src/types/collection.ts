@@ -14,6 +14,7 @@ export interface CollectionVideoSegment {
   durationSeconds: number;
   videoDurationSeconds: number;
   sizeBytes: number;
+  breakSeconds?: number;
   createdAt: number;
 }
 
@@ -26,6 +27,7 @@ export interface CollectionSession {
   videoUrl: string; // primary Vercel Blob URL (or empty if stored locally in IndexedDB)
   localBlobKey: string; // primary IndexedDB key fallback
   sizeBytes: number; // total size across all segments
+  breakSeconds?: number; // total break seconds logged across pauses & long-break resumptions
   segments?: CollectionVideoSegment[]; // ordered clips when a recording is resumed/extended
   createdAt: number;
 }
@@ -49,14 +51,16 @@ export function getSessionSegments(
 }
 
 export interface CollectionPlantState {
-  growth: number; // unbounded percentage (0..Infinity); +4% per day at maxDailyHours
-  todayGain: number; // percentage gained today (0 if none)
+  growth: number; // unbounded percentage (0..Infinity); +4% per day at maxDailyHours with 0 breaks
+  todayGain: number; // percentage gained (or negative if shrunk from excess breaks) today
+  todayBreakSeconds: number; // total break seconds logged today
   stage: "seed" | "sprout" | "growing" | "thriving" | "bloom" | "dead";
   dead: boolean;
   generation: number;
   daysLogged: number;
   loggedToday: boolean;
   shrinking: boolean;
+  shrinkingFromBreaks: boolean;
   consecutiveMissed: number;
   daysUntilDeath: number; // 7 - consecutiveMissed (0 when dead)
 }
@@ -127,9 +131,12 @@ export function formatGrowthPercent(growth: number): string {
 }
 
 /**
- * Infinite-growth & 7-day death lifecycle for Collections:
+ * Infinite-growth, break-weighted & 7-day death lifecycle for Collections:
  * - Each day with a recorded time-lapse grows the plant proportionally to hours studied:
- *   reaching maxDailyHours (e.g. 4h) grows +4% (so 1h = +1%, 3h = +3%, 4h = +4%).
+ *   reaching maxDailyHours (e.g. 4h) with 0 breaks grows +4%.
+ * - Longer breaks reduce that day's growth smoothly: `baseGain * (1 - breakHours / studyHours)`.
+ * - If total break time on a day exceeds total study time (`breakHours > studyHours`),
+ *   the plant shrinks proportionally to the excess break time (up to -4%/day).
  * - There is no 100% ceiling: consistent study grows the plant infinitely taller.
  * - Missing 1..6 consecutive days shrinks the plant (-2%/day, floor 0.1%).
  * - Missing 7 consecutive days (1 week) kills the plant (dead = true, growth = 0).
@@ -143,24 +150,34 @@ export function computeCollectionPlantState(
     return {
       growth: 0,
       todayGain: 0,
+      todayBreakSeconds: 0,
       stage: "seed",
       dead: false,
       generation: 1,
       daysLogged: 0,
       loggedToday: false,
       shrinking: false,
+      shrinkingFromBreaks: false,
       consecutiveMissed: 0,
       daysUntilDeath: 7,
     };
   }
 
   const maxH = Math.max(0.5, maxDailyHours || 4);
-  const byDate = new Map<string, number>();
+  const byDateStudy = new Map<string, number>();
+  const byDateBreak = new Map<string, number>();
   for (const s of sessions) {
-    byDate.set(s.date, (byDate.get(s.date) || 0) + s.durationSeconds / 3600);
+    byDateStudy.set(
+      s.date,
+      (byDateStudy.get(s.date) || 0) + s.durationSeconds / 3600
+    );
+    byDateBreak.set(
+      s.date,
+      (byDateBreak.get(s.date) || 0) + (s.breakSeconds || 0) / 3600
+    );
   }
 
-  const sortedDates = Array.from(byDate.keys()).sort();
+  const sortedDates = Array.from(byDateStudy.keys()).sort();
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayStr = toLocalDateString(today);
@@ -178,32 +195,49 @@ export function computeCollectionPlantState(
   const cursor = new Date(firstDate);
   while (cursor.getTime() <= today.getTime()) {
     const ds = toLocalDateString(cursor);
-    const hours = byDate.get(ds) || 0;
+    const studyHours = byDateStudy.get(ds) || 0;
+    const breakHours = byDateBreak.get(ds) || 0;
 
-    if (hours > 0) {
-      const gain = Math.max(
-        0.1,
-        round1((hours / maxH) * DAILY_TARGET_GROWTH_PCT)
-      );
+    if (studyHours > 0) {
+      const baseGain = (studyHours / maxH) * DAILY_TARGET_GROWTH_PCT;
+      let delta: number;
+
+      if (breakHours <= 0) {
+        delta = Math.max(0.1, round1(baseGain));
+      } else if (breakHours <= studyHours) {
+        const efficiency = 1 - breakHours / studyHours;
+        delta = round1(baseGain * efficiency);
+      } else {
+        const excessHours = breakHours - studyHours;
+        const shrink = Math.max(
+          0.2,
+          Math.min(
+            DAILY_TARGET_GROWTH_PCT,
+            round1((excessHours / maxH) * DAILY_TARGET_GROWTH_PCT)
+          )
+        );
+        delta = -shrink;
+      }
+
       if (!hasStarted) {
         hasStarted = true;
-        growth = gain;
+        growth = Math.max(0.1, round1(delta));
         daysLogged = 1;
         consecutiveMissed = 0;
         dead = false;
       } else if (dead) {
         dead = false;
         generation += 1;
-        growth = gain;
+        growth = Math.max(0.1, round1(delta));
         daysLogged = 1;
         consecutiveMissed = 0;
       } else {
-        growth = round1(growth + gain);
+        growth = Math.max(0.1, round1(growth + delta));
         daysLogged += 1;
         consecutiveMissed = 0;
       }
       if (ds === todayStr) {
-        todayGain = gain;
+        todayGain = delta;
       }
     } else if (hasStarted && ds !== todayStr && !dead) {
       consecutiveMissed += 1;
@@ -218,7 +252,9 @@ export function computeCollectionPlantState(
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const loggedToday = (byDate.get(todayStr) || 0) > 0;
+  const loggedToday = (byDateStudy.get(todayStr) || 0) > 0;
+  const todayBreakSeconds = Math.round((byDateBreak.get(todayStr) || 0) * 3600);
+  const shrinkingFromBreaks = !dead && loggedToday && todayGain < 0;
   const stage: CollectionPlantState["stage"] = dead
     ? "dead"
     : growth <= 10
@@ -234,12 +270,14 @@ export function computeCollectionPlantState(
   return {
     growth,
     todayGain,
+    todayBreakSeconds,
     stage,
     dead,
     generation,
     daysLogged,
     loggedToday,
-    shrinking: !dead && !loggedToday && consecutiveMissed > 0,
+    shrinking: (!dead && !loggedToday && consecutiveMissed > 0) || shrinkingFromBreaks,
+    shrinkingFromBreaks,
     consecutiveMissed,
     daysUntilDeath: dead ? 0 : Math.max(0, 7 - consecutiveMissed),
   };
