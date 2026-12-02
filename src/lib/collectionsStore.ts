@@ -17,7 +17,9 @@ import { slugify } from "@/lib/store";
 import {
   Collection,
   CollectionSession,
+  CollectionVideoSegment,
   DEFAULT_COLLECTIONS,
+  getSessionSegments,
 } from "@/types/collection";
 import { deleteLocalVideo, getLocalVideoBlob } from "@/lib/videoDb";
 
@@ -54,6 +56,17 @@ function mapSessionDoc(
   id: string,
   data: Partial<CollectionSession>
 ): CollectionSession {
+  const segments = Array.isArray(data.segments)
+    ? data.segments.map((seg) => ({
+        videoUrl: seg?.videoUrl || "",
+        localBlobKey: seg?.localBlobKey || "",
+        durationSeconds: seg?.durationSeconds || 0,
+        videoDurationSeconds: seg?.videoDurationSeconds || 1,
+        sizeBytes: seg?.sizeBytes || 0,
+        createdAt: seg?.createdAt || data.createdAt || Date.now(),
+      }))
+    : undefined;
+
   return {
     id,
     collectionId: data.collectionId || "",
@@ -63,6 +76,7 @@ function mapSessionDoc(
     videoUrl: data.videoUrl || "",
     localBlobKey: data.localBlobKey || "",
     sizeBytes: data.sizeBytes || 0,
+    ...(segments && segments.length > 0 ? { segments } : {}),
     createdAt: data.createdAt || Date.now(),
   };
 }
@@ -312,18 +326,28 @@ export async function loadCollectionSessions(
 
 export async function createCollectionSession(
   uid: string,
-  input: Omit<CollectionSession, "id" | "createdAt">
+  input: Omit<CollectionSession, "id" | "createdAt" | "segments">
 ): Promise<CollectionSession> {
+  const now = Date.now();
+  const firstSegment: CollectionVideoSegment = {
+    videoUrl: input.videoUrl,
+    localBlobKey: input.localBlobKey,
+    durationSeconds: Math.max(300, Math.round(input.durationSeconds)),
+    videoDurationSeconds: Math.max(1, Math.round(input.videoDurationSeconds)),
+    sizeBytes: Math.max(0, Math.round(input.sizeBytes)),
+    createdAt: now,
+  };
   const session: CollectionSession = {
     id: generateId("cs"),
     collectionId: input.collectionId,
     date: input.date,
-    durationSeconds: Math.max(300, Math.round(input.durationSeconds)),
-    videoDurationSeconds: Math.max(1, Math.round(input.videoDurationSeconds)),
-    videoUrl: input.videoUrl,
-    localBlobKey: input.localBlobKey,
-    sizeBytes: Math.max(0, Math.round(input.sizeBytes)),
-    createdAt: Date.now(),
+    durationSeconds: firstSegment.durationSeconds,
+    videoDurationSeconds: firstSegment.videoDurationSeconds,
+    videoUrl: firstSegment.videoUrl,
+    localBlobKey: firstSegment.localBlobKey,
+    sizeBytes: firstSegment.sizeBytes,
+    segments: [firstSegment],
+    createdAt: now,
   };
 
   if (isFirebaseConfigured) {
@@ -335,6 +359,7 @@ export async function createCollectionSession(
       videoUrl: session.videoUrl,
       localBlobKey: session.localBlobKey,
       sizeBytes: session.sizeBytes,
+      segments: session.segments,
       createdAt: session.createdAt,
     });
   } else {
@@ -347,22 +372,96 @@ export async function createCollectionSession(
   return session;
 }
 
-export async function updateCollectionSessionVideoUrl(
+/**
+ * Appends a newly recorded continuation clip onto an existing CollectionSession
+ * so users can close the app and resume any recording of their choice.
+ */
+export async function appendCollectionSessionSegment(
   uid: string,
-  sessionId: string,
-  videoUrl: string
-): Promise<void> {
+  existingSession: CollectionSession,
+  input: Omit<CollectionVideoSegment, "createdAt">
+): Promise<CollectionSession> {
+  const addedDuration = Math.max(10, Math.round(input.durationSeconds));
+  const addedVideoDuration = Math.max(1, Math.round(input.videoDurationSeconds));
+  const addedSize = Math.max(0, Math.round(input.sizeBytes));
+
+  const newSegment: CollectionVideoSegment = {
+    videoUrl: input.videoUrl,
+    localBlobKey: input.localBlobKey,
+    durationSeconds: addedDuration,
+    videoDurationSeconds: addedVideoDuration,
+    sizeBytes: addedSize,
+    createdAt: Date.now(),
+  };
+
+  const prevSegments = getSessionSegments(existingSession);
+  const nextSegments = [...prevSegments, newSegment];
+  const nextDuration = existingSession.durationSeconds + addedDuration;
+  const nextVideoDuration =
+    existingSession.videoDurationSeconds + addedVideoDuration;
+  const nextSizeBytes = existingSession.sizeBytes + addedSize;
+
+  const updated: CollectionSession = {
+    ...existingSession,
+    durationSeconds: nextDuration,
+    videoDurationSeconds: nextVideoDuration,
+    sizeBytes: nextSizeBytes,
+    segments: nextSegments,
+  };
+
   if (isFirebaseConfigured) {
-    await updateDoc(doc(db, "users", uid, "collectionSessions", sessionId), {
-      videoUrl,
-    });
+    await updateDoc(
+      doc(db, "users", uid, "collectionSessions", existingSession.id),
+      {
+        durationSeconds: nextDuration,
+        videoDurationSeconds: nextVideoDuration,
+        sizeBytes: nextSizeBytes,
+        segments: nextSegments,
+      }
+    );
   } else {
     const existing = await loadCollectionSessions(uid);
     const key = localSessionsKey(uid);
     localStorage.setItem(
       key,
       JSON.stringify(
-        existing.map((s) => (s.id === sessionId ? { ...s, videoUrl } : s))
+        existing.map((s) => (s.id === existingSession.id ? updated : s))
+      )
+    );
+    notifyLocalCollectionsChange(key);
+  }
+
+  return updated;
+}
+
+export async function updateCollectionSessionVideoUrl(
+  uid: string,
+  sessionId: string,
+  videoUrl: string,
+  segments?: CollectionVideoSegment[]
+): Promise<void> {
+  const patch: Record<string, unknown> = { videoUrl };
+  if (segments && segments.length > 0) {
+    patch.segments = segments;
+  }
+
+  if (isFirebaseConfigured) {
+    await updateDoc(doc(db, "users", uid, "collectionSessions", sessionId), patch);
+  } else {
+    const existing = await loadCollectionSessions(uid);
+    const key = localSessionsKey(uid);
+    localStorage.setItem(
+      key,
+      JSON.stringify(
+        existing.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                videoUrl,
+                ...(segments && segments.length > 0 ? { segments } : {}),
+              }
+            : s
+        )
       )
     );
     notifyLocalCollectionsChange(key);
@@ -370,9 +469,9 @@ export async function updateCollectionSessionVideoUrl(
 }
 
 /**
- * Retries uploading any locally-cached time-lapse videos that were recorded while
- * offline or when Vercel Blob was temporarily unreachable, then updates Firestore
- * so every other device under this login receives the playable videoUrl in real time.
+ * Retries uploading any locally-cached time-lapse videos (across all segments)
+ * that were recorded while offline or when Vercel Blob was temporarily unreachable,
+ * then updates Firestore so every other device receives the playable URLs live.
  */
 export async function syncPendingLocalVideos(
   uid: string,
@@ -380,29 +479,51 @@ export async function syncPendingLocalVideos(
 ): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
 
-  const pending = sessions.filter((s) => !s.videoUrl && s.localBlobKey);
-  for (const session of pending) {
+  for (const session of sessions) {
+    const segments = getSessionSegments(session);
+    const hasPending = segments.some((seg) => !seg.videoUrl && seg.localBlobKey);
+    if (!hasPending) continue;
     if (inFlightVideoUploads.has(session.id)) continue;
     inFlightVideoUploads.add(session.id);
 
     try {
-      const blob = await getLocalVideoBlob(session.localBlobKey);
-      if (!blob) continue;
+      let changed = false;
+      const nextSegments: CollectionVideoSegment[] = [];
 
-      const ext = blob.type.includes("mp4") ? "mp4" : "webm";
-      const file = new File([blob], `${session.localBlobKey}.${ext}`, {
-        type: blob.type || "video/webm",
-      });
-      const uploaded = await upload(
-        `timelapses/${session.collectionId}/${session.localBlobKey}.${ext}`,
-        file,
-        {
-          access: "public",
-          handleUploadUrl: "/api/collections/upload",
+      for (const seg of segments) {
+        if (!seg.videoUrl && seg.localBlobKey) {
+          const blob = await getLocalVideoBlob(seg.localBlobKey);
+          if (blob) {
+            const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+            const file = new File([blob], `${seg.localBlobKey}.${ext}`, {
+              type: blob.type || "video/webm",
+            });
+            const uploaded = await upload(
+              `timelapses/${session.collectionId}/${seg.localBlobKey}.${ext}`,
+              file,
+              {
+                access: "public",
+                handleUploadUrl: "/api/collections/upload",
+              }
+            );
+            if (uploaded.url) {
+              nextSegments.push({ ...seg, videoUrl: uploaded.url });
+              changed = true;
+              continue;
+            }
+          }
         }
-      );
-      if (uploaded.url) {
-        await updateCollectionSessionVideoUrl(uid, session.id, uploaded.url);
+        nextSegments.push(seg);
+      }
+
+      if (changed) {
+        const primaryUrl = nextSegments[0]?.videoUrl || session.videoUrl || "";
+        await updateCollectionSessionVideoUrl(
+          uid,
+          session.id,
+          primaryUrl,
+          nextSegments
+        );
       }
     } catch {
       // Retry on next snapshot or reconnect
@@ -416,15 +537,28 @@ export async function deleteCollectionSession(
   uid: string,
   session: CollectionSession
 ): Promise<void> {
-  if (session.localBlobKey) {
-    await deleteLocalVideo(session.localBlobKey);
+  const segments = getSessionSegments(session);
+  const localKeys = new Set<string>();
+  const remoteUrls = new Set<string>();
+
+  if (session.localBlobKey) localKeys.add(session.localBlobKey);
+  if (session.videoUrl) remoteUrls.add(session.videoUrl);
+  for (const seg of segments) {
+    if (seg.localBlobKey) localKeys.add(seg.localBlobKey);
+    if (seg.videoUrl) remoteUrls.add(seg.videoUrl);
   }
-  if (session.videoUrl && session.videoUrl.includes("vercel-storage.com")) {
-    void fetch("/api/collections/delete-video", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: session.videoUrl }),
-    });
+
+  for (const key of localKeys) {
+    await deleteLocalVideo(key);
+  }
+  for (const url of remoteUrls) {
+    if (url.includes("vercel-storage.com")) {
+      void fetch("/api/collections/delete-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+    }
   }
 
   if (isFirebaseConfigured) {

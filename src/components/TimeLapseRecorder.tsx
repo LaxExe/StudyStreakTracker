@@ -12,8 +12,14 @@ import {
   Play,
   Pause,
   Coffee,
+  X,
 } from "lucide-react";
-import { Collection, formatDurationShort } from "@/types/collection";
+import {
+  Collection,
+  CollectionSession,
+  CollectionVideoSegment,
+  formatDurationShort,
+} from "@/types/collection";
 import {
   clearDraftBuffer,
   loadDraftBuffer,
@@ -21,7 +27,8 @@ import {
   saveLocalVideo,
 } from "@/lib/videoDb";
 
-const MIN_SESSION_SECONDS = 300; // 5 minutes minimum
+const MIN_SESSION_SECONDS = 300; // 5 minutes minimum for new recordings
+const MIN_APPEND_SECONDS = 10; // 10 seconds minimum when adding onto an existing recording
 const CAPTURE_INTERVAL_MS = 4000; // 1 frame every 4s => 120x speed at 30fps (2 min real = 1 sec video)
 const FRAME_PULSE_MS = 40;
 const CANVAS_W = 320;
@@ -29,6 +36,8 @@ const CANVAS_H = 180;
 
 interface TimeLapseRecorderProps {
   collection: Collection;
+  resumeSession?: CollectionSession | null;
+  onCancelResume?: () => void;
   onSessionSaved: (payload: {
     durationSeconds: number;
     videoDurationSeconds: number;
@@ -36,6 +45,10 @@ interface TimeLapseRecorderProps {
     localBlobKey: string;
     sizeBytes: number;
   }) => Promise<void>;
+  onSessionAppended?: (
+    session: CollectionSession,
+    segment: Omit<CollectionVideoSegment, "createdAt">
+  ) => Promise<void>;
 }
 
 function pickSupportedMime(): string {
@@ -67,8 +80,16 @@ function formatBytes(bytes: number): string {
 
 export default function TimeLapseRecorder({
   collection,
+  resumeSession = null,
+  onCancelResume,
   onSessionSaved,
+  onSessionAppended,
 }: TimeLapseRecorderProps) {
+  const isAppending = Boolean(resumeSession);
+  const minRequiredSeconds = isAppending
+    ? MIN_APPEND_SECONDS
+    : MIN_SESSION_SECONDS;
+
   const [status, setStatus] = useState<
     "idle" | "recording" | "paused" | "too_short" | "preview" | "uploading"
   >("idle");
@@ -82,6 +103,7 @@ export default function TimeLapseRecorder({
   const [recoveredDraft, setRecoveredDraft] = useState<{
     elapsedSeconds: number;
     blob: Blob;
+    targetSessionId?: string;
   } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -103,21 +125,57 @@ export default function TimeLapseRecorder({
   useEffect(() => {
     let active = true;
     void loadDraftBuffer().then((buf) => {
+      const minDraft = buf?.targetSessionId
+        ? MIN_APPEND_SECONDS
+        : MIN_SESSION_SECONDS;
       if (
         active &&
         buf &&
         buf.collectionId === collection.id &&
         buf.chunks.length > 0 &&
-        buf.elapsedSeconds >= MIN_SESSION_SECONDS
+        buf.elapsedSeconds >= minDraft
       ) {
         const blob = new Blob(buf.chunks, { type: buf.mimeType || "video/webm" });
-        setRecoveredDraft({ elapsedSeconds: buf.elapsedSeconds, blob });
+        setRecoveredDraft({
+          elapsedSeconds: buf.elapsedSeconds,
+          blob,
+          targetSessionId: buf.targetSessionId,
+        });
       }
     });
     return () => {
       active = false;
     };
   }, [collection.id]);
+
+  // Flush active recording draft to IndexedDB when closing or backgrounding the app
+  useEffect(() => {
+    const flushOnLeave = () => {
+      if (chunksRef.current.length === 0) return;
+      const secs = isPausedRef.current
+        ? elapsedBeforePauseRef.current
+        : elapsedBeforePauseRef.current +
+          Math.floor((Date.now() - startTimeRef.current) / 1000);
+      if (secs <= 0) return;
+      void saveDraftBuffer({
+        collectionId: collection.id,
+        targetSessionId: resumeSession?.id,
+        startedAt: startTimeRef.current,
+        elapsedSeconds: secs,
+        mimeType: mimeRef.current,
+        chunks: [...chunksRef.current],
+      });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushOnLeave();
+    };
+    window.addEventListener("pagehide", flushOnLeave);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flushOnLeave);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [collection.id, resumeSession?.id]);
 
   // Cleanup camera & timers on unmount
   useEffect(() => {
@@ -154,6 +212,7 @@ export default function TimeLapseRecorder({
     if (chunksRef.current.length === 0) return;
     void saveDraftBuffer({
       collectionId: collection.id,
+      targetSessionId: resumeSession?.id,
       startedAt: startTimeRef.current,
       elapsedSeconds: secs,
       mimeType: mimeRef.current,
@@ -305,7 +364,7 @@ export default function TimeLapseRecorder({
     stopBreakTimer();
     setBreakSeconds(0);
 
-    if (currentElapsed < MIN_SESSION_SECONDS) {
+    if (currentElapsed < minRequiredSeconds) {
       setStatus("too_short");
       return;
     }
@@ -405,13 +464,23 @@ export default function TimeLapseRecorder({
         videoUrl = "";
       }
 
-      await onSessionSaved({
-        durationSeconds: elapsedSeconds,
-        videoDurationSeconds,
-        videoUrl,
-        localBlobKey,
-        sizeBytes: finalBlob.size,
-      });
+      if (resumeSession && onSessionAppended) {
+        await onSessionAppended(resumeSession, {
+          durationSeconds: elapsedSeconds,
+          videoDurationSeconds,
+          videoUrl,
+          localBlobKey,
+          sizeBytes: finalBlob.size,
+        });
+      } else {
+        await onSessionSaved({
+          durationSeconds: elapsedSeconds,
+          videoDurationSeconds,
+          videoUrl,
+          localBlobKey,
+          sizeBytes: finalBlob.size,
+        });
+      }
 
       handleDiscard();
     } catch (err) {
@@ -432,19 +501,19 @@ export default function TimeLapseRecorder({
 
   const minProgressPct = Math.min(
     100,
-    Math.round((elapsedSeconds / MIN_SESSION_SECONDS) * 100)
+    Math.round((elapsedSeconds / minRequiredSeconds) * 100)
   );
-  const reachedMin = elapsedSeconds >= MIN_SESSION_SECONDS;
+  const reachedMin = elapsedSeconds >= minRequiredSeconds;
 
   return (
     <section className="space-y-3 pt-4 md:pt-0 border-t md:border-t-0 border-[#ebebeb]">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-2">
           <h2 className="text-xs sm:text-sm font-semibold text-[#171717]">
-            Record
+            {isAppending ? "Resume recording" : "Record"}
           </h2>
           <span className="text-[11px] font-mono text-[#a8a8a8]">
-            120× · 5m min
+            {isAppending ? "120× · adding clip" : "120× · 5m min"}
           </span>
         </div>
 
@@ -461,6 +530,26 @@ export default function TimeLapseRecorder({
           </button>
         )}
       </div>
+
+      {/* Active Resume Target Banner */}
+      {resumeSession && (
+        <div className="px-3 py-2 rounded-[6px] bg-[#f6f8fa] border border-[#d8dee4] flex items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[#171717] truncate">
+            Adding to {resumeSession.date} ·{" "}
+            {formatDurationShort(resumeSession.durationSeconds)} logged
+          </span>
+          {status === "idle" && onCancelResume && (
+            <button
+              type="button"
+              onClick={onCancelResume}
+              title="Start a new recording instead"
+              className="p-0.5 text-[#737373] hover:text-[#171717] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Hidden offscreen compression canvas */}
       <canvas ref={canvasRef} className="hidden" />
@@ -524,7 +613,11 @@ export default function TimeLapseRecorder({
               className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#2da44e] hover:bg-[#1f883d] border border-[#1b7f37] rounded-[6px] transition-all active:scale-95 cursor-pointer"
             >
               <Camera className="w-4 h-4" />
-              <span>Start {collection.name}</span>
+              <span>
+                {isAppending
+                  ? `Resume ${collection.name}`
+                  : `Start ${collection.name}`}
+              </span>
             </button>
             <span className="text-[11px] font-mono text-[#a8a8a8]">
               2 min work = 1 sec video
@@ -590,8 +683,12 @@ export default function TimeLapseRecorder({
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-mono text-[#737373]">
               {reachedMin
-                ? "Ready to finish"
-                : `${formatClock(MIN_SESSION_SECONDS - elapsedSeconds)} until 5m min`}
+                ? isAppending
+                  ? "Ready to add"
+                  : "Ready to finish"
+                : `${formatClock(minRequiredSeconds - elapsedSeconds)} until ${
+                    isAppending ? "10s" : "5m"
+                  } min`}
             </span>
             <div className="flex items-center gap-1.5">
               <button
@@ -645,7 +742,8 @@ export default function TimeLapseRecorder({
       {status === "too_short" && (
         <div className="flex items-center justify-between gap-2 text-xs font-mono">
           <span className="text-[#9a6700]">
-            {formatClock(elapsedSeconds)} / 05:00 min required
+            {formatClock(elapsedSeconds)} / {formatClock(minRequiredSeconds)} min
+            required
           </span>
           <div className="flex items-center gap-1.5">
             <button

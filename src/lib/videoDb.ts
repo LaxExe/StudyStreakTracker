@@ -67,6 +67,7 @@ export async function deleteLocalVideo(key: string): Promise<void> {
 
 export interface RecordingDraftBuffer {
   collectionId: string;
+  targetSessionId?: string;
   startedAt: number;
   elapsedSeconds: number;
   mimeType: string;
