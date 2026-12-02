@@ -59,6 +59,9 @@ export default function CollectionsPage() {
   const [resumeTargetSessionId, setResumeTargetSessionId] = useState<
     string | null
   >(null);
+  const [confirmDeleteColId, setConfirmDeleteColId] = useState<string | null>(
+    null
+  );
 
   // Calendar month cursor
   const now = useMemo(() => new Date(), []);
@@ -209,7 +212,13 @@ export default function CollectionsPage() {
 
   const handleDeleteCollection = async (colId: string) => {
     if (!user || collections.length <= 1) return;
+    // Also clean up any videos belonging to this collection so no orphan blobs remain
+    const colSessions = sessions.filter((s) => s.collectionId === colId);
+    for (const s of colSessions) {
+      await deleteCollectionSession(user.uid, s);
+    }
     await deleteCollection(user.uid, colId);
+    setConfirmDeleteColId(null);
   };
 
   const handleSessionSaved = async (payload: {
@@ -438,6 +447,10 @@ export default function CollectionsPage() {
                         growth={state.growth}
                         dead={state.dead}
                         size={152}
+                        seed={`${col.id}:gen${state.generation}`}
+                        history={state.history}
+                        vitality={state.vitality}
+                        droop={state.droop}
                       />
                       <div className="w-44 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
                     </div>
@@ -459,16 +472,43 @@ export default function CollectionsPage() {
                           </span>
                         </div>
 
-                        {collections.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteCollection(col.id)}
-                            title="Delete collection"
-                            className="p-1 text-[#a8a8a8] hover:text-[#cf222e] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {collections.length > 1 &&
+                          (confirmDeleteColId === col.id ? (
+                            <div className="flex items-center gap-1">
+                              <span className="text-[10px] font-mono text-[#cf222e]">
+                                Delete
+                                {colSessions.length > 0
+                                  ? ` (${colSessions.length} vid${
+                                      colSessions.length === 1 ? "" : "s"
+                                    })`
+                                  : ""}
+                                ?
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteColId(null)}
+                                className="px-1.5 py-0.5 text-[10px] font-mono text-[#525252] bg-[#f6f8fa] border border-[#d8dee4] rounded-[3px] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteCollection(col.id)}
+                                className="px-1.5 py-0.5 text-[10px] font-mono text-white bg-[#cf222e] hover:bg-[#a40e26] rounded-[3px] transition-all active:scale-95 cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteColId(col.id)}
+                              title="Delete collection"
+                              className="p-1 text-[#a8a8a8] hover:text-[#cf222e] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
                       </div>
 
                       <div className="w-full h-1.5 bg-[#ebedf0] rounded-[2px] overflow-hidden">
