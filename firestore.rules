@@ -48,11 +48,12 @@ rules_version = '2';
 // Fields:
 //   - collectionId: string (required, 1..100 chars) - Reference to collection ID
 //   - date: string (required, size == 10, YYYY-MM-DD regex) - Local calendar date
-//   - durationSeconds: number (required, 300..86400 inclusive) - Real elapsed work seconds
-//   - videoDurationSeconds: number (required, 1..3600 inclusive) - Compressed time-lapse duration
+//   - durationSeconds: number (required, 300..604800 inclusive) - Real elapsed work seconds (up to 7 days across resumed parts)
+//   - videoDurationSeconds: number (required, 1..36000 inclusive) - Compressed time-lapse duration
 //   - videoUrl: string (required, 0..500 chars) - Hosted video URL or empty string
 //   - localBlobKey: string (required, 0..120 chars) - IndexedDB local blob key or empty string
-//   - sizeBytes: number (required, 0..104857600 inclusive) - Video file size in bytes (up to 100 MiB)
+//   - sizeBytes: number (required, 0..1048576000 inclusive) - Total video file size in bytes (up to 100 MiB * 10)
+//   - segments: list (optional, 1..50 items) - Multi-part resumed/extended time-lapse recording segments
 //   - createdAt: number (required, > 0, immutable on update) - Epoch timestamp (ms)
 //
 // ===============================================================
@@ -213,6 +214,7 @@ service cloud.firestore {
                'videoUrl',
                'localBlobKey',
                'sizeBytes',
+               'segments',
                'createdAt'
              ]) &&
              hasRequiredFields([
@@ -227,11 +229,15 @@ service cloud.firestore {
              ]) &&
              isValidString(data.collectionId, 1, 100) &&
              isValidCalendarDate(data.date) &&
-             isNumberInRange(data.durationSeconds, 300, 86400) &&
-             isNumberInRange(data.videoDurationSeconds, 1, 3600) &&
+             isNumberInRange(data.durationSeconds, 300, 604800) &&
+             isNumberInRange(data.videoDurationSeconds, 1, 36000) &&
              isValidString(data.videoUrl, 0, 500) &&
              isValidString(data.localBlobKey, 0, 120) &&
-             isNumberInRange(data.sizeBytes, 0, 104857600) &&
+             isNumberInRange(data.sizeBytes, 0, 1048576000) &&
+             (!('segments' in data) ||
+              (data.segments is list &&
+               data.segments.size() >= 1 &&
+               data.segments.size() <= 50)) &&
              isPositiveNumber(data.createdAt);
     }
 

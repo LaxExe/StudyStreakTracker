@@ -14,6 +14,7 @@ import {
   buildCollectionMonthGrid,
   Collection,
   CollectionSession,
+  CollectionVideoSegment,
   computeCollectionPlantState,
   DAILY_MISS_SHRINK_PCT,
   DAILY_TARGET_GROWTH_PCT,
@@ -21,6 +22,7 @@ import {
   formatHoursCompact,
 } from "@/types/collection";
 import {
+  appendCollectionSessionSegment,
   createCollection,
   createCollectionSession,
   deleteCollection,
@@ -53,6 +55,9 @@ export default function CollectionsPage() {
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
   const [selectedDate, setSelectedDate] = useState(() => toLocalDateString());
+  const [resumeTargetSessionId, setResumeTargetSessionId] = useState<
+    string | null
+  >(null);
 
   // Calendar month cursor
   const now = useMemo(() => new Date(), []);
@@ -66,6 +71,7 @@ export default function CollectionsPage() {
   const [newMaxHours, setNewMaxHours] = useState("4");
 
   const shelfRef = useRef<HTMLDivElement | null>(null);
+  const recorderRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!authLoading && !user) {
@@ -138,6 +144,14 @@ export default function CollectionsPage() {
         ? sessions.filter((s) => s.collectionId === activeCollection.id)
         : [],
     [sessions, activeCollection]
+  );
+
+  const resumeTargetSession = useMemo(
+    () =>
+      resumeTargetSessionId
+        ? activeSessions.find((s) => s.id === resumeTargetSessionId) || null
+        : null,
+    [activeSessions, resumeTargetSessionId]
   );
 
   const monthData = useMemo(
@@ -214,8 +228,33 @@ export default function CollectionsPage() {
     setSelectedDate(todayStr);
   };
 
+  const handleSessionAppended = async (
+    targetSession: CollectionSession,
+    segment: Omit<CollectionVideoSegment, "createdAt">
+  ) => {
+    if (!user) return;
+    await appendCollectionSessionSegment(user.uid, targetSession, segment);
+    setSelectedDate(targetSession.date);
+    setResumeTargetSessionId(null);
+  };
+
+  const handleResumeSession = (session: CollectionSession) => {
+    setResumeTargetSessionId((prev) => (prev === session.id ? null : session.id));
+    if (resumeTargetSessionId !== session.id) {
+      setTimeout(() => {
+        recorderRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }, 40);
+    }
+  };
+
   const handleDeleteSession = async (session: CollectionSession) => {
     if (!user) return;
+    if (resumeTargetSessionId === session.id) {
+      setResumeTargetSessionId(null);
+    }
     await deleteCollectionSession(user.uid, session);
   };
 
@@ -636,16 +675,24 @@ export default function CollectionsPage() {
             <CollectionDayViewer
               selectedDate={selectedDate}
               sessions={activeSessions}
+              activeResumeSessionId={resumeTargetSession?.id || null}
+              onResumeSession={handleResumeSession}
               onDeleteSession={handleDeleteSession}
             />
           </div>
 
           {/* Time-Lapse Recorder: Last on mobile, left column on iPad/Desktop */}
-          <div className="w-full order-2 md:order-none md:col-start-1 md:col-span-5 md:row-start-1">
+          <div
+            ref={recorderRef}
+            className="w-full order-2 md:order-none md:col-start-1 md:col-span-5 md:row-start-1"
+          >
             <TimeLapseRecorder
               key={activeCollection.id}
               collection={activeCollection}
+              resumeSession={resumeTargetSession}
+              onCancelResume={() => setResumeTargetSessionId(null)}
               onSessionSaved={handleSessionSaved}
+              onSessionAppended={handleSessionAppended}
             />
           </div>
         </div>

@@ -1,56 +1,114 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Trash2 } from "lucide-react";
-import { CollectionSession, formatDurationShort } from "@/types/collection";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import {
+  CollectionSession,
+  formatDurationShort,
+  getSessionSegments,
+} from "@/types/collection";
 import { formatDateHeading } from "@/lib/stats";
 import { getLocalVideoBlob } from "@/lib/videoDb";
 
 interface SessionVideoCardProps {
   session: CollectionSession;
+  isResuming: boolean;
+  onResume: (session: CollectionSession) => void;
   onDelete: (session: CollectionSession) => Promise<void>;
 }
 
-function SessionVideoCard({ session, onDelete }: SessionVideoCardProps) {
-  const [src, setSrc] = useState<string>(session.videoUrl || "");
+function SessionVideoCard({
+  session,
+  isResuming,
+  onResume,
+  onDelete,
+}: SessionVideoCardProps) {
+  const segments = useMemo(() => getSessionSegments(session), [session]);
+  const [partUrls, setPartUrls] = useState<string[]>(() =>
+    segments.map((seg) => seg.videoUrl || "")
+  );
+  const [activePart, setActivePart] = useState(0);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
+  const autoPlayNextRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
-    let objectUrl: string | null = null;
-    if (session.videoUrl) {
-      setSrc(session.videoUrl);
-      return;
-    }
-    if (session.localBlobKey) {
-      void getLocalVideoBlob(session.localBlobKey).then((blob) => {
-        if (blob) {
-          objectUrl = URL.createObjectURL(blob);
-          setSrc(objectUrl);
-        }
-      });
-    }
-    return () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    let cancelled = false;
+    const createdObjectUrls: string[] = [];
+
+    const resolveAll = async () => {
+      const resolved = await Promise.all(
+        segments.map(async (seg) => {
+          if (seg.videoUrl) return seg.videoUrl;
+          if (seg.localBlobKey) {
+            const blob = await getLocalVideoBlob(seg.localBlobKey);
+            if (blob) {
+              const objUrl = URL.createObjectURL(blob);
+              createdObjectUrls.push(objUrl);
+              return objUrl;
+            }
+          }
+          return "";
+        })
+      );
+      if (!cancelled) {
+        setPartUrls(resolved);
+        setActivePart((prev) =>
+          resolved.length === 0 ? 0 : Math.min(prev, resolved.length - 1)
+        );
+      }
     };
-  }, [session.videoUrl, session.localBlobKey]);
+
+    void resolveAll();
+    return () => {
+      cancelled = true;
+      for (const u of createdObjectUrls) {
+        URL.revokeObjectURL(u);
+      }
+    };
+  }, [segments]);
+
+  const currentSrc = partUrls[activePart] || "";
 
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.playbackRate = speed;
     }
-  }, [speed]);
+  }, [speed, currentSrc]);
+
+  useEffect(() => {
+    if (autoPlayNextRef.current && videoRef.current && currentSrc) {
+      autoPlayNextRef.current = false;
+      videoRef.current.playbackRate = speed;
+      void videoRef.current.play().catch(() => {
+        // ignore autoplay restrictions
+      });
+    }
+  }, [currentSrc, speed]);
+
+  const handleVideoEnded = () => {
+    if (segments.length <= 1) return;
+    const nextIdx = (activePart + 1) % segments.length;
+    autoPlayNextRef.current = true;
+    setActivePart(nextIdx);
+  };
 
   return (
     <div className="space-y-1.5 py-2.5">
-      <div className="aspect-video w-full rounded-[6px] overflow-hidden bg-[#171717] border border-[#d8dee4]">
-        {src ? (
+      <div
+        className={`relative aspect-video w-full rounded-[6px] overflow-hidden bg-[#171717] border transition-colors ${
+          isResuming ? "border-[#2da44e] ring-1 ring-[#2da44e]" : "border-[#d8dee4]"
+        }`}
+      >
+        {currentSrc ? (
           <video
             ref={videoRef}
-            src={src}
+            key={currentSrc}
+            src={currentSrc}
             controls
             playsInline
-            loop
+            loop={segments.length <= 1}
+            onEnded={handleVideoEnded}
             className="w-full h-full object-cover"
           />
         ) : (
@@ -58,15 +116,60 @@ function SessionVideoCard({ session, onDelete }: SessionVideoCardProps) {
             Video unavailable on this device
           </div>
         )}
+
+        {segments.length > 1 && (
+          <span className="pointer-events-none absolute top-2 left-2 px-1.5 py-0.5 rounded-[4px] bg-black/70 text-[10px] font-mono text-white">
+            Part {activePart + 1}/{segments.length}
+          </span>
+        )}
       </div>
 
-      <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-        <span className="text-[#525252]">
-          {formatDurationShort(session.durationSeconds)} →{" "}
-          {session.videoDurationSeconds}s
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <div className="flex items-center gap-2">
+          <span className="text-[#525252]">
+            {formatDurationShort(session.durationSeconds)} →{" "}
+            {session.videoDurationSeconds}s
+          </span>
+
+          {segments.length > 1 && (
+            <div className="flex items-center gap-0.5">
+              {segments.map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => {
+                    autoPlayNextRef.current = false;
+                    setActivePart(idx);
+                  }}
+                  title={`Play part ${idx + 1}`}
+                  className={`px-1.5 py-0.5 rounded-[3px] text-[10px] cursor-pointer transition-colors ${
+                    activePart === idx
+                      ? "bg-[#171717] text-white"
+                      : "text-[#737373] hover:text-[#171717]"
+                  }`}
+                >
+                  {idx + 1}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onResume(session)}
+            title="Add more time onto this recording"
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border transition-all active:scale-95 cursor-pointer ${
+              isResuming
+                ? "bg-[#2da44e] text-white border-[#1b7f37]"
+                : "bg-white text-[#171717] border-[#d8dee4] hover:bg-[#f6f8fa]"
+            }`}
+          >
+            <Plus className="w-3 h-3" />
+            <span>{isResuming ? "Adding" : "Resume"}</span>
+          </button>
+
           {([1, 2, 4] as const).map((s) => (
             <button
               key={s}
@@ -99,12 +202,16 @@ function SessionVideoCard({ session, onDelete }: SessionVideoCardProps) {
 interface CollectionDayViewerProps {
   selectedDate: string;
   sessions: CollectionSession[];
+  activeResumeSessionId?: string | null;
+  onResumeSession: (session: CollectionSession) => void;
   onDeleteSession: (session: CollectionSession) => Promise<void>;
 }
 
 export default function CollectionDayViewer({
   selectedDate,
   sessions,
+  activeResumeSessionId,
+  onResumeSession,
   onDeleteSession,
 }: CollectionDayViewerProps) {
   const daySessions = sessions
@@ -134,6 +241,8 @@ export default function CollectionDayViewer({
             <SessionVideoCard
               key={session.id}
               session={session}
+              isResuming={activeResumeSessionId === session.id}
+              onResume={onResumeSession}
               onDelete={onDeleteSession}
             />
           ))}

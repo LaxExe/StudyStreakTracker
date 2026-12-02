@@ -8,16 +8,44 @@ export interface Collection {
   createdAt: number;
 }
 
+export interface CollectionVideoSegment {
+  videoUrl: string;
+  localBlobKey: string;
+  durationSeconds: number;
+  videoDurationSeconds: number;
+  sizeBytes: number;
+  createdAt: number;
+}
+
 export interface CollectionSession {
   id: string;
   collectionId: string;
   date: string; // YYYY-MM-DD (local date)
-  durationSeconds: number; // real elapsed work seconds (>= 300)
-  videoDurationSeconds: number; // compressed time-lapse duration (~120x faster)
-  videoUrl: string; // Vercel Blob URL (or empty if stored locally in IndexedDB)
-  localBlobKey: string; // IndexedDB key fallback
-  sizeBytes: number;
+  durationSeconds: number; // total real elapsed work seconds across all segments
+  videoDurationSeconds: number; // total compressed time-lapse duration (~120x faster)
+  videoUrl: string; // primary Vercel Blob URL (or empty if stored locally in IndexedDB)
+  localBlobKey: string; // primary IndexedDB key fallback
+  sizeBytes: number; // total size across all segments
+  segments?: CollectionVideoSegment[]; // ordered clips when a recording is resumed/extended
   createdAt: number;
+}
+
+export function getSessionSegments(
+  session: CollectionSession
+): CollectionVideoSegment[] {
+  if (Array.isArray(session.segments) && session.segments.length > 0) {
+    return session.segments;
+  }
+  return [
+    {
+      videoUrl: session.videoUrl || "",
+      localBlobKey: session.localBlobKey || "",
+      durationSeconds: session.durationSeconds || 0,
+      videoDurationSeconds: session.videoDurationSeconds || 1,
+      sizeBytes: session.sizeBytes || 0,
+      createdAt: session.createdAt || Date.now(),
+    },
+  ];
 }
 
 export interface CollectionPlantState {
