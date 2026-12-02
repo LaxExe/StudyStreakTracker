@@ -9,6 +9,7 @@ import {
   getPlantSpeciesForColor,
 } from "@/types/tracker";
 import { computePlantState } from "@/lib/stats";
+import { formatGrowthPercent } from "@/types/collection";
 import PlantIllustration from "@/components/PlantIllustration";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
@@ -159,7 +160,16 @@ export default function PlantGarden({
         {plants.map(({ cat, state, speciesLabel }) => {
           const barColor = state.dead
             ? "#a8a29e"
-            : getColorForScore(Math.max(1, state.growth / 10), cat.color);
+            : getColorForScore(
+                Math.max(1, Math.min(10, state.growth / 10)),
+                cat.color
+              );
+          const tierFill =
+            state.dead || state.growth <= 0
+              ? 0
+              : state.growth % 100 === 0
+              ? 100
+              : Math.max(4, state.growth % 100);
 
           return (
             <div
@@ -173,6 +183,10 @@ export default function PlantGarden({
                   growth={state.growth}
                   dead={state.dead}
                   size={152}
+                  seed={`${cat.id}:gen${state.generation}`}
+                  history={state.history}
+                  vitality={state.vitality}
+                  droop={state.droop}
                 />
                 <div className="w-44 h-1.5 -mt-1.5 rounded-[2px] bg-[#ebe5dc] border border-[#d6ccc2]" />
               </div>
@@ -188,7 +202,7 @@ export default function PlantGarden({
                     {state.generation > 1 ? ` #${state.generation}` : ""}
                   </span>
                   <span className="text-xs font-mono text-[#a8a8a8]">
-                    {state.dead ? "0%" : `${state.growth}%`}
+                    {state.dead ? "0%" : formatGrowthPercent(state.growth)}
                   </span>
                 </div>
 
@@ -196,9 +210,7 @@ export default function PlantGarden({
                   <div
                     className="h-full transition-all duration-500 ease-out"
                     style={{
-                      width: state.dead
-                        ? "0%"
-                        : `${Math.max(4, state.growth)}%`,
+                      width: `${tierFill}%`,
                       backgroundColor: barColor,
                     }}
                   />

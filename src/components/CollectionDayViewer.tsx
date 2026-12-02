@@ -29,6 +29,8 @@ function SessionVideoCard({
   );
   const [activePart, setActivePart] = useState(0);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const autoPlayNextRef = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -188,14 +190,46 @@ function SessionVideoCard({
             </button>
           ))}
 
-          <button
-            type="button"
-            onClick={() => void onDelete(session)}
-            title="Delete time-lapse"
-            className="p-1 text-[#a8a8a8] hover:text-[#cf222e] rounded-[4px] cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+          {confirmingDelete ? (
+            <div className="flex items-center gap-1 pl-1">
+              <span className="text-[10px] font-mono text-[#cf222e]">
+                Delete{segments.length > 1 ? ` ${segments.length} parts` : ""}?
+              </span>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+                className="px-1.5 py-0.5 text-[10px] font-mono text-[#525252] bg-[#f6f8fa] border border-[#d8dee4] rounded-[3px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await onDelete(session);
+                  } finally {
+                    setDeleting(false);
+                    setConfirmingDelete(false);
+                  }
+                }}
+                className="px-1.5 py-0.5 text-[10px] font-mono text-white bg-[#cf222e] hover:bg-[#a40e26] rounded-[3px] transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? "..." : "Delete"}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              title="Delete time-lapse"
+              className="p-1 text-[#a8a8a8] hover:text-[#cf222e] rounded-[4px] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
     </div>

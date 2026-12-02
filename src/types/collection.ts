@@ -1,4 +1,5 @@
 import { toLocalDateString } from "@/lib/stats";
+import type { PlantGrowthPulse } from "@/lib/plantGenerator";
 
 export interface Collection {
   id: string;
@@ -63,6 +64,9 @@ export interface CollectionPlantState {
   shrinkingFromBreaks: boolean;
   consecutiveMissed: number;
   daysUntilDeath: number; // 7 - consecutiveMissed (0 when dead)
+  vitality: number; // 0..1 living health vigor
+  droop: number; // 0..1 branch droop from missed days or excess breaks
+  history: PlantGrowthPulse[]; // current generation's daily pulses shaping procedural branching
 }
 
 export interface CollectionDayCell {
@@ -160,6 +164,9 @@ export function computeCollectionPlantState(
       shrinkingFromBreaks: false,
       consecutiveMissed: 0,
       daysUntilDeath: 7,
+      vitality: 0.7,
+      droop: 0,
+      history: [],
     };
   }
 
@@ -190,7 +197,9 @@ export function computeCollectionPlantState(
   let generation = 1;
   let daysLogged = 0;
   let consecutiveMissed = 0;
+  let currentStreak = 0;
   let hasStarted = false;
+  let history: PlantGrowthPulse[] = [];
 
   const cursor = new Date(firstDate);
   while (cursor.getTime() <= today.getTime()) {
@@ -201,12 +210,15 @@ export function computeCollectionPlantState(
     if (studyHours > 0) {
       const baseGain = (studyHours / maxH) * DAILY_TARGET_GROWTH_PCT;
       let delta: number;
+      let focus: number;
 
       if (breakHours <= 0) {
         delta = Math.max(0.1, round1(baseGain));
+        focus = 1;
       } else if (breakHours <= studyHours) {
         const efficiency = 1 - breakHours / studyHours;
         delta = round1(baseGain * efficiency);
+        focus = efficiency;
       } else {
         const excessHours = breakHours - studyHours;
         const shrink = Math.max(
@@ -217,33 +229,48 @@ export function computeCollectionPlantState(
           )
         );
         delta = -shrink;
+        focus = 0;
       }
+
+      const pulse: PlantGrowthPulse = {
+        intensity: Math.max(0.1, Math.min(1.5, studyHours / maxH)),
+        focus,
+        shrunk: delta < 0,
+      };
 
       if (!hasStarted) {
         hasStarted = true;
         growth = Math.max(0.1, round1(delta));
         daysLogged = 1;
+        currentStreak = 1;
         consecutiveMissed = 0;
         dead = false;
+        history = [pulse];
       } else if (dead) {
         dead = false;
         generation += 1;
         growth = Math.max(0.1, round1(delta));
         daysLogged = 1;
+        currentStreak = 1;
         consecutiveMissed = 0;
+        history = [pulse];
       } else {
         growth = Math.max(0.1, round1(growth + delta));
         daysLogged += 1;
+        currentStreak += 1;
         consecutiveMissed = 0;
+        history.push(pulse);
       }
       if (ds === todayStr) {
         todayGain = delta;
       }
     } else if (hasStarted && ds !== todayStr && !dead) {
       consecutiveMissed += 1;
+      currentStreak = 0;
       if (consecutiveMissed >= 7) {
         dead = true;
         growth = 0;
+        history = [];
       } else {
         growth = Math.max(0.1, round1(growth - DAILY_MISS_SHRINK_PCT));
       }
@@ -255,6 +282,27 @@ export function computeCollectionPlantState(
   const loggedToday = (byDateStudy.get(todayStr) || 0) > 0;
   const todayBreakSeconds = Math.round((byDateBreak.get(todayStr) || 0) * 3600);
   const shrinkingFromBreaks = !dead && loggedToday && todayGain < 0;
+
+  const recentPulses = history.slice(-5);
+  const avgRecentFocus =
+    recentPulses.length > 0
+      ? recentPulses.reduce((acc, p) => acc + p.focus, 0) / recentPulses.length
+      : 0.7;
+  const streakBoost = Math.min(0.25, currentStreak * 0.04);
+  const vitality = dead
+    ? 0
+    : Math.max(
+        0.1,
+        Math.min(1, avgRecentFocus * 0.78 + streakBoost - consecutiveMissed * 0.1)
+      );
+  const droop = dead
+    ? 1
+    : shrinkingFromBreaks
+    ? Math.min(0.85, 0.38 + Math.abs(todayGain) * 0.12)
+    : !loggedToday && consecutiveMissed > 0
+    ? Math.min(0.85, consecutiveMissed * 0.14)
+    : 0;
+
   const stage: CollectionPlantState["stage"] = dead
     ? "dead"
     : growth <= 10
@@ -280,6 +328,9 @@ export function computeCollectionPlantState(
     shrinkingFromBreaks,
     consecutiveMissed,
     daysUntilDeath: dead ? 0 : Math.max(0, 7 - consecutiveMissed),
+    vitality,
+    droop,
+    history,
   };
 }
 

@@ -253,6 +253,7 @@ export default function TrackersPage() {
                         colorHex={cat.color}
                         growth={75}
                         size={38}
+                        seed={cat.id}
                       />
                       <div className="space-y-0.5 min-w-0">
                         <div className="flex items-center gap-2">

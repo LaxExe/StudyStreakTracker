@@ -1,4 +1,5 @@
 import { ActivityLog } from "@/types/tracker";
+import type { PlantGrowthPulse } from "@/lib/plantGenerator";
 
 export interface DaySummary {
   date: string; // YYYY-MM-DD
@@ -259,7 +260,7 @@ export function computeStreakStats(logs: ActivityLog[]): StreakStats {
 }
 
 export interface PlantState {
-  growth: number; // 0..100
+  growth: number; // unbounded (0..Infinity); proportional to daily avg weight (+0.4..+4%/day)
   stage: "seed" | "sprout" | "growing" | "thriving" | "bloom" | "dead";
   dead: boolean;
   generation: number; // increments when regrowing a new plant after death
@@ -268,14 +269,22 @@ export interface PlantState {
   shrinking: boolean;
   consecutiveMissed: number;
   daysUntilDeath: number; // 4 - consecutiveMissed (0 when dead)
+  vitality: number; // 0..1 living health vigor
+  droop: number; // 0..1 branch droop from missed days
+  history: PlantGrowthPulse[]; // current generation's daily pulses shaping procedural branching
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
 }
 
 /**
- * Computes a plant's live lifecycle from its category's daily logs:
- * - Each logged day grows the plant slightly bigger (+6 to +16 based on day avg weight).
- * - Missing 1..3 consecutive days shrinks it slightly (-5/day).
+ * Computes an Overview plant's live lifecycle from its category's daily logs:
+ * - Each logged day grows the plant gradually and proportionally to day avg weight (+0.4%..+4%/day),
+ *   with no 100% cap so consistent habits grow infinitely taller.
+ * - Missing 1..3 consecutive days shrinks it (-2%/day, floor 0.1%).
  * - Missing 4 consecutive days kills the plant (dead = true, growth = 0).
- * - Logging again after a plant dies plants a brand-new seed (generation + 1).
+ * - Logging again after a plant dies plants a brand-new unique seed (generation + 1).
  * - Today is never counted as missed before the day ends.
  */
 export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
@@ -290,6 +299,9 @@ export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
       shrinking: false,
       consecutiveMissed: 0,
       daysUntilDeath: 4,
+      vitality: 0.7,
+      droop: 0,
+      history: [],
     };
   }
 
@@ -306,50 +318,61 @@ export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
   const todayStr = toLocalDateString(today);
 
   const firstDate = new Date(`${sortedDates[0]}T00:00:00`);
-  const windowStart = new Date(today);
-  windowStart.setDate(windowStart.getDate() - 90);
-  const start = firstDate > windowStart ? firstDate : windowStart;
 
   let growth = 0;
   let dead = false;
   let generation = 1;
   let daysAlive = 0;
   let consecutiveMissed = 0;
+  let currentStreak = 0;
   let hasStarted = false;
+  let history: PlantGrowthPulse[] = [];
 
-  const cursor = new Date(start);
+  const cursor = new Date(firstDate);
   while (cursor.getTime() <= today.getTime()) {
     const ds = toLocalDateString(cursor);
     const dayLogs = byDate.get(ds);
 
     if (dayLogs && dayLogs.length > 0) {
-      const avg = computeDayAverage(dayLogs);
+      const avg = computeDayAverage(dayLogs); // 1..10
+      const gain = Math.max(0.4, round1((avg / 10) * 4));
+      const pulse: PlantGrowthPulse = {
+        intensity: Math.max(0.2, Math.min(1.4, avg / 8)),
+        focus: Math.max(0.45, Math.min(1, 0.45 + (avg / 10) * 0.55)),
+        shrunk: false,
+      };
       if (!hasStarted) {
         hasStarted = true;
-        growth = Math.min(100, Math.round(14 + avg * 1.4));
+        growth = gain;
         daysAlive = 1;
+        currentStreak = 1;
         consecutiveMissed = 0;
         dead = false;
+        history = [pulse];
       } else if (dead) {
-        // Regrow a brand-new plant!
         dead = false;
         generation += 1;
-        growth = Math.min(100, Math.round(14 + avg * 1.4));
+        growth = gain;
         daysAlive = 1;
+        currentStreak = 1;
         consecutiveMissed = 0;
+        history = [pulse];
       } else {
-        const gain = Math.round(5 + avg * 1.1);
-        growth = Math.min(100, growth + gain);
+        growth = round1(growth + gain);
         daysAlive += 1;
+        currentStreak += 1;
         consecutiveMissed = 0;
+        history.push(pulse);
       }
     } else if (hasStarted && ds !== todayStr && !dead) {
       consecutiveMissed += 1;
+      currentStreak = 0;
       if (consecutiveMissed >= 4) {
         dead = true;
         growth = 0;
+        history = [];
       } else {
-        growth = Math.max(10, growth - 5);
+        growth = Math.max(0.1, round1(growth - 2));
       }
     }
 
@@ -357,6 +380,18 @@ export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
   }
 
   const loggedToday = byDate.has(todayStr);
+  const vitality = dead
+    ? 0
+    : Math.max(
+        0.15,
+        Math.min(1, 0.68 + Math.min(0.32, currentStreak * 0.05) - consecutiveMissed * 0.16)
+      );
+  const droop = dead
+    ? 1
+    : !loggedToday && consecutiveMissed > 0
+    ? Math.min(0.85, consecutiveMissed * 0.24)
+    : 0;
+
   const stage: PlantState["stage"] = dead
     ? "dead"
     : growth <= 10
@@ -379,6 +414,9 @@ export function computePlantState(categoryLogs: ActivityLog[]): PlantState {
     shrinking: !dead && !loggedToday && consecutiveMissed > 0,
     consecutiveMissed,
     daysUntilDeath: dead ? 0 : Math.max(0, 4 - consecutiveMissed),
+    vitality,
+    droop,
+    history,
   };
 }
 
