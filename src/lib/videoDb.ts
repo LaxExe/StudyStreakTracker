@@ -70,6 +70,7 @@ export interface RecordingDraftBuffer {
   targetSessionId?: string;
   startedAt: number;
   elapsedSeconds: number;
+  breakSeconds?: number;
   mimeType: string;
   chunks: Blob[];
 }
