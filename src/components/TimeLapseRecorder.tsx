@@ -27,14 +27,18 @@ import {
   saveDraftBuffer,
   saveLocalVideo,
 } from "@/lib/videoDb";
+import {
+  encodeTimeLapseFrames,
+  TIMELAPSE_FPS,
+  TIMELAPSE_HEIGHT,
+  TIMELAPSE_WIDTH,
+} from "@/lib/timelapseEncoder";
 
 const MIN_SESSION_SECONDS = 300; // 5 minutes minimum for new recordings
 const MIN_APPEND_SECONDS = 10; // 10 seconds minimum when adding onto an existing recording
 const LONG_BREAK_THRESHOLD_SECONDS = 30 * 60; // 30 minutes gap prompts "long break vs doing something else"
-const CAPTURE_INTERVAL_MS = 4000; // 1 frame every 4s => 120x speed at 30fps (2 min real = 1 sec video)
-const FRAME_PULSE_MS = 40;
-const CANVAS_W = 320;
-const CANVAS_H = 180;
+const CAPTURE_INTERVAL_MS = 4000; // 1 JPEG frame every 4s, encoded at exact 30fps => true 120x (2 min real = 1s video)
+const JPEG_QUALITY = 0.62;
 
 interface TimeLapseRecorderProps {
   collection: Collection;
@@ -54,26 +58,14 @@ interface TimeLapseRecorderProps {
   ) => Promise<void>;
 }
 
-function pickSupportedMime(): string {
-  if (typeof MediaRecorder === "undefined") return "video/webm";
-  const candidates = [
-    "video/webm;codecs=vp9",
-    "video/webm;codecs=vp8",
-    "video/webm",
-    "video/mp4",
-  ];
-  for (const type of candidates) {
-    if (MediaRecorder.isTypeSupported(type)) return type;
-  }
-  return "video/webm";
-}
-
 function formatClock(seconds: number): string {
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
   const secs = seconds % 60;
   const pad = (n: number) => String(n).padStart(2, "0");
-  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+  return hrs > 0
+    ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}`
+    : `${pad(mins)}:${pad(secs)}`;
 }
 
 function formatBytes(bytes: number): string {
@@ -94,8 +86,15 @@ export default function TimeLapseRecorder({
     : MIN_SESSION_SECONDS;
 
   const [status, setStatus] = useState<
-    "idle" | "recording" | "paused" | "too_short" | "preview" | "uploading"
+    | "idle"
+    | "recording"
+    | "paused"
+    | "too_short"
+    | "compiling"
+    | "preview"
+    | "uploading"
   >("idle");
+  const [compileProgress, setCompileProgress] = useState(0);
   const [breakSeconds, setBreakSeconds] = useState(0); // current pause duration
   const [totalBreakSeconds, setTotalBreakSeconds] = useState(0); // cumulative break seconds logged this clip
   const [pendingGapSeconds, setPendingGapSeconds] = useState<number | null>(null);
@@ -104,20 +103,21 @@ export default function TimeLapseRecorder({
   const [frameCount, setFrameCount] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [finalBlob, setFinalBlob] = useState<Blob | null>(null);
+  const [finalVideoDuration, setFinalVideoDuration] = useState<number>(1);
   const [error, setError] = useState<string | null>(null);
   const [recoveredDraft, setRecoveredDraft] = useState<{
     elapsedSeconds: number;
     breakSeconds: number;
-    blob: Blob;
+    frames?: Blob[];
+    legacyBlob?: Blob;
     targetSessionId?: string;
   } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const mimeRef = useRef<string>("video/webm");
+  const framesRef = useRef<Blob[]>([]);
+  const mimeRef = useRef<string>("video/mp4");
   const startTimeRef = useRef<number>(0);
   const elapsedBeforePauseRef = useRef<number>(0);
   const totalBreakSecondsRef = useRef<number>(0);
@@ -137,21 +137,27 @@ export default function TimeLapseRecorder({
   useEffect(() => {
     let active = true;
     void loadDraftBuffer().then((buf) => {
-      const minDraft = buf?.targetSessionId
+      if (!active || !buf || buf.collectionId !== collection.id) return;
+      const minDraft = buf.targetSessionId
         ? MIN_APPEND_SECONDS
         : MIN_SESSION_SECONDS;
-      if (
-        active &&
-        buf &&
-        buf.collectionId === collection.id &&
-        buf.chunks.length > 0 &&
-        buf.elapsedSeconds >= minDraft
-      ) {
-        const blob = new Blob(buf.chunks, { type: buf.mimeType || "video/webm" });
+      if (buf.elapsedSeconds < minDraft) return;
+
+      if (buf.frames && buf.frames.length > 0) {
         setRecoveredDraft({
           elapsedSeconds: buf.elapsedSeconds,
           breakSeconds: buf.breakSeconds || 0,
-          blob,
+          frames: buf.frames,
+          targetSessionId: buf.targetSessionId,
+        });
+      } else if (buf.chunks && buf.chunks.length > 0) {
+        const blob = new Blob(buf.chunks, {
+          type: buf.mimeType || "video/webm",
+        });
+        setRecoveredDraft({
+          elapsedSeconds: buf.elapsedSeconds,
+          breakSeconds: buf.breakSeconds || 0,
+          legacyBlob: blob,
           targetSessionId: buf.targetSessionId,
         });
       }
@@ -164,7 +170,7 @@ export default function TimeLapseRecorder({
   // Flush active recording draft to IndexedDB when closing or backgrounding the app
   useEffect(() => {
     const flushOnLeave = () => {
-      if (chunksRef.current.length === 0) return;
+      if (framesRef.current.length === 0) return;
       const secs = isPausedRef.current
         ? elapsedBeforePauseRef.current
         : elapsedBeforePauseRef.current +
@@ -180,8 +186,8 @@ export default function TimeLapseRecorder({
         startedAt: startTimeRef.current,
         elapsedSeconds: secs,
         breakSeconds: totalBreakSecondsRef.current + activeBreak,
-        mimeType: mimeRef.current,
-        chunks: [...chunksRef.current],
+        mimeType: "video/mp4",
+        frames: [...framesRef.current],
       });
     };
     const onVisibility = () => {
@@ -235,15 +241,15 @@ export default function TimeLapseRecorder({
   };
 
   const persistDraft = (secs: number) => {
-    if (chunksRef.current.length === 0) return;
+    if (framesRef.current.length === 0) return;
     void saveDraftBuffer({
       collectionId: collection.id,
       targetSessionId: resumeSession?.id,
       startedAt: startTimeRef.current,
       elapsedSeconds: secs,
       breakSeconds: getCurrentTotalBreak(),
-      mimeType: mimeRef.current,
-      chunks: [...chunksRef.current],
+      mimeType: "video/mp4",
+      frames: [...framesRef.current],
     });
   };
 
@@ -298,7 +304,8 @@ export default function TimeLapseRecorder({
   };
 
   const handleGapChoice = (countAsLongBreak: boolean) => {
-    const addedBreak = countAsLongBreak && pendingGapSeconds ? pendingGapSeconds : 0;
+    const addedBreak =
+      countAsLongBreak && pendingGapSeconds ? pendingGapSeconds : 0;
     setPendingGapSeconds(null);
     void startRecording(false, addedBreak);
   };
@@ -306,29 +313,28 @@ export default function TimeLapseRecorder({
   const captureSingleFrame = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    const recorder = recorderRef.current;
-    if (!video || !canvas || !recorder || video.readyState < 2) return;
+    if (!video || !canvas || video.readyState < 2) return;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.drawImage(video, 0, 0, CANVAS_W, CANVAS_H);
-    setFrameCount((c) => c + 1);
+    ctx.drawImage(video, 0, 0, TIMELAPSE_WIDTH, TIMELAPSE_HEIGHT);
 
-    if (recorder.state === "paused") {
-      try {
-        recorder.resume();
-        setTimeout(() => {
-          if (recorderRef.current?.state === "recording") {
-            recorderRef.current.pause();
-          }
-        }, FRAME_PULSE_MS);
-      } catch {
-        // ignore transient recorder state errors
-      }
-    }
+    canvas.toBlob(
+      (blob) => {
+        if (blob && blob.size > 0) {
+          framesRef.current.push(blob);
+          setFrameCount(framesRef.current.length);
+        }
+      },
+      "image/jpeg",
+      JPEG_QUALITY
+    );
   };
 
-  const startRecording = async (resumeExisting = false, initialBreakSeconds = 0) => {
+  const startRecording = async (
+    resumeExisting = false,
+    initialBreakSeconds = 0
+  ) => {
     setError(null);
     setRecoveredDraft(null);
 
@@ -356,44 +362,20 @@ export default function TimeLapseRecorder({
 
         const canvas = canvasRef.current;
         if (!canvas) throw new Error("Canvas not ready.");
-        canvas.width = CANVAS_W;
-        canvas.height = CANVAS_H;
+        canvas.width = TIMELAPSE_WIDTH;
+        canvas.height = TIMELAPSE_HEIGHT;
 
-        const mimeType = pickSupportedMime();
-        mimeRef.current = mimeType;
-        chunksRef.current = [];
-
-        const canvasStream = canvas.captureStream(30);
-        const recorder = new MediaRecorder(canvasStream, {
-          mimeType,
-          videoBitsPerSecond: 160_000,
-        });
-
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            chunksRef.current.push(ev.data);
-          }
-        };
-
-        recorderRef.current = recorder;
-        recorder.start(1000);
-        // Capture initial frame then pause until next 4s interval
-        setTimeout(() => {
-          const v = videoRef.current;
-          const ctx = canvas.getContext("2d");
-          if (v && ctx && v.readyState >= 2) {
-            ctx.drawImage(v, 0, 0, CANVAS_W, CANVAS_H);
-            setFrameCount(1);
-          }
-          if (recorder.state === "recording") {
-            recorder.pause();
-          }
-        }, 120);
-
+        framesRef.current = [];
+        setFrameCount(0);
         elapsedBeforePauseRef.current = 0;
         setElapsedSeconds(0);
         totalBreakSecondsRef.current = initialBreakSeconds;
         setTotalBreakSeconds(initialBreakSeconds);
+
+        // Capture initial snapshot once the first camera frame is ready
+        setTimeout(() => {
+          captureSingleFrame();
+        }, 180);
       }
 
       startTimeRef.current = Date.now();
@@ -432,40 +414,47 @@ export default function TimeLapseRecorder({
       return;
     }
 
-    finalizeRecording();
+    void finalizeRecording(framesRef.current);
   };
 
-  const finalizeRecording = () => {
-    const recorder = recorderRef.current;
-    if (!recorder || recorder.state === "inactive") {
-      buildPreviewFromChunks();
+  const finalizeRecording = async (framesToEncode: Blob[]) => {
+    // Capture one final frame if stream is still live
+    if (streamRef.current && videoRef.current && videoRef.current.readyState >= 2) {
+      captureSingleFrame();
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    // Release webcam immediately so the camera LED turns off while compiling
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+
+    if (framesToEncode.length === 0) {
+      setError("No frames were captured.");
+      setStatus("idle");
       return;
     }
 
-    recorder.onstop = () => {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-      buildPreviewFromChunks();
-    };
+    setStatus("compiling");
+    setCompileProgress(0);
+    setError(null);
 
     try {
-      if (recorder.state === "paused") {
-        recorder.resume();
-      }
-      recorder.stop();
-    } catch {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      buildPreviewFromChunks();
+      const encoded = await encodeTimeLapseFrames(framesToEncode, (pct) => {
+        setCompileProgress(pct);
+      });
+      mimeRef.current = encoded.mimeType;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      const url = URL.createObjectURL(encoded.blob);
+      setFinalBlob(encoded.blob);
+      setFinalVideoDuration(encoded.durationSeconds);
+      setPreviewUrl(url);
+      setStatus("preview");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to compile time-lapse."
+      );
+      setStatus("idle");
     }
-  };
-
-  const buildPreviewFromChunks = () => {
-    const blob = new Blob(chunksRef.current, { type: mimeRef.current });
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const url = URL.createObjectURL(blob);
-    setFinalBlob(blob);
-    setPreviewUrl(url);
-    setStatus("preview");
   };
 
   const handleDiscard = () => {
@@ -477,22 +466,16 @@ export default function TimeLapseRecorder({
     setBreakSeconds(0);
     setTotalBreakSeconds(0);
     setPendingGapSeconds(null);
-    try {
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
-        recorderRef.current.onstop = null;
-        recorderRef.current.stop();
-      }
-    } catch {
-      // ignore
-    }
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
-    chunksRef.current = [];
+    framesRef.current = [];
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setFinalBlob(null);
+    setFinalVideoDuration(1);
     setElapsedSeconds(0);
     setFrameCount(0);
+    setCompileProgress(0);
     setRecoveredDraft(null);
     setError(null);
     setStatus("idle");
@@ -506,7 +489,7 @@ export default function TimeLapseRecorder({
 
     const ext = mimeRef.current.includes("mp4") ? "mp4" : "webm";
     const localBlobKey = `tl_${collection.id}_${Date.now()}`;
-    const videoDurationSeconds = Math.max(1, Math.round(elapsedSeconds / 120));
+    const videoDurationSeconds = Math.max(1, finalVideoDuration);
 
     try {
       // Always cache locally in IndexedDB as instant/offline copy
@@ -558,16 +541,30 @@ export default function TimeLapseRecorder({
     }
   };
 
-  const useRecoveredDraft = () => {
+  const useRecoveredDraft = async () => {
     if (!recoveredDraft) return;
-    const url = URL.createObjectURL(recoveredDraft.blob);
     setElapsedSeconds(recoveredDraft.elapsedSeconds);
     totalBreakSecondsRef.current = recoveredDraft.breakSeconds;
     setTotalBreakSeconds(recoveredDraft.breakSeconds);
-    setFinalBlob(recoveredDraft.blob);
-    setPreviewUrl(url);
-    setRecoveredDraft(null);
-    setStatus("preview");
+
+    if (recoveredDraft.frames && recoveredDraft.frames.length > 0) {
+      const frames = recoveredDraft.frames;
+      setRecoveredDraft(null);
+      await finalizeRecording(frames);
+      return;
+    }
+
+    if (recoveredDraft.legacyBlob) {
+      const url = URL.createObjectURL(recoveredDraft.legacyBlob);
+      mimeRef.current = recoveredDraft.legacyBlob.type || "video/webm";
+      setFinalBlob(recoveredDraft.legacyBlob);
+      setFinalVideoDuration(
+        Math.max(1, Math.round(recoveredDraft.elapsedSeconds / 120))
+      );
+      setPreviewUrl(url);
+      setRecoveredDraft(null);
+      setStatus("preview");
+    }
   };
 
   const minProgressPct = Math.min(
@@ -575,6 +572,7 @@ export default function TimeLapseRecorder({
     Math.round((elapsedSeconds / minRequiredSeconds) * 100)
   );
   const reachedMin = elapsedSeconds >= minRequiredSeconds;
+  const estVideoSec = Math.max(1, Math.round(frameCount / TIMELAPSE_FPS));
 
   return (
     <section className="space-y-3 pt-4 md:pt-0 border-t md:border-t-0 border-[#ebebeb]">
@@ -622,7 +620,7 @@ export default function TimeLapseRecorder({
         </div>
       )}
 
-      {/* Hidden offscreen compression canvas */}
+      {/* Hidden offscreen snapshot canvas */}
       <canvas ref={canvasRef} className="hidden" />
 
       {/* Crash-recovered session prompt */}
@@ -644,7 +642,7 @@ export default function TimeLapseRecorder({
             </button>
             <button
               type="button"
-              onClick={useRecoveredDraft}
+              onClick={() => void useRecoveredDraft()}
               className="px-2.5 py-1 text-[11px] font-mono text-white bg-[#2da44e] rounded-[4px] cursor-pointer"
             >
               Preview
@@ -693,7 +691,9 @@ export default function TimeLapseRecorder({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#9a6700] hover:bg-[#7d5300] rounded-[6px] transition-all active:scale-95 cursor-pointer"
                   >
                     <Coffee className="w-3.5 h-3.5" />
-                    <span>Long break (+{formatDurationShort(pendingGapSeconds)})</span>
+                    <span>
+                      Long break (+{formatDurationShort(pendingGapSeconds)})
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -720,10 +720,17 @@ export default function TimeLapseRecorder({
                   </span>
                 </button>
                 <span className="text-[11px] font-mono text-[#a8a8a8]">
-                  2 min work = 1 sec video
+                  2 min work = 1 sec video · 2h = 1 min
                 </span>
               </>
             )}
+          </div>
+        )}
+
+        {status === "compiling" && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#171717]/85 text-white text-xs font-mono">
+            <Loader2 className="w-5 h-5 animate-spin text-[#2da44e]" />
+            <span>Compiling 120× video… {compileProgress}%</span>
           </div>
         )}
 
@@ -742,7 +749,7 @@ export default function TimeLapseRecorder({
               <span>{formatClock(elapsedSeconds)}</span>
             </span>
             <span className="px-2 py-0.5 rounded-[4px] bg-black/70 text-[#d4d4d4]">
-              {frameCount}f · ~{Math.max(1, Math.round(elapsedSeconds / 120))}s
+              {frameCount}f · ~{estVideoSec}s
               {totalBreakSeconds > 0
                 ? ` · ${formatDurationShort(totalBreakSeconds)} break`
                 : ""}
@@ -759,7 +766,7 @@ export default function TimeLapseRecorder({
                 <span>{formatClock(elapsedSeconds)}</span>
               </span>
               <span className="px-2 py-0.5 rounded-[4px] bg-black/70 text-[#d4d4d4]">
-                {frameCount}f · ~{Math.max(1, Math.round(elapsedSeconds / 120))}s
+                {frameCount}f · ~{estVideoSec}s
               </span>
             </div>
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-white">
@@ -768,7 +775,9 @@ export default function TimeLapseRecorder({
               <span className="text-[11px] font-mono text-[#d4d4d4]">
                 {formatClock(breakSeconds)}
                 {totalBreakSeconds > 0
-                  ? ` · ${formatDurationShort(totalBreakSeconds + breakSeconds)} total`
+                  ? ` · ${formatDurationShort(
+                      totalBreakSeconds + breakSeconds
+                    )} total`
                   : ""}
               </span>
             </div>
@@ -876,8 +885,7 @@ export default function TimeLapseRecorder({
       {status === "preview" && finalBlob && (
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-mono text-[#525252]">
-            {formatDurationShort(elapsedSeconds)} →{" "}
-            {Math.max(1, Math.round(elapsedSeconds / 120))}s
+            {formatDurationShort(elapsedSeconds)} → {finalVideoDuration}s
             {totalBreakSeconds > 0
               ? ` · ${formatDurationShort(totalBreakSeconds)} break`
               : ""}{" "}

@@ -72,7 +72,8 @@ export interface RecordingDraftBuffer {
   elapsedSeconds: number;
   breakSeconds?: number;
   mimeType: string;
-  chunks: Blob[];
+  frames?: Blob[]; // compact JPEG snapshots captured every 4s (true 120x)
+  chunks?: Blob[]; // legacy MediaRecorder chunks fallback
 }
 
 export async function saveDraftBuffer(

@@ -71,6 +71,13 @@ function SessionVideoCard({
   }, [segments]);
 
   const currentSrc = partUrls[activePart] || "";
+  const activeSegment = segments[activePart];
+  const isArchivedFootage = Boolean(
+    activeSegment &&
+      !activeSegment.videoUrl &&
+      !activeSegment.localBlobKey &&
+      activeSegment.sizeBytes === 0
+  );
 
   useEffect(() => {
     if (videoRef.current) {
@@ -114,8 +121,10 @@ function SessionVideoCard({
             className="w-full h-full object-cover"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-xs font-mono text-[#737373]">
-            Video unavailable on this device
+          <div className="w-full h-full flex items-center justify-center px-4 text-center text-xs font-mono text-[#737373]">
+            {isArchivedFootage
+              ? "Old footage cleared (800 MB limit) · hours & plant kept"
+              : "Video unavailable on this device"}
           </div>
         )}
 

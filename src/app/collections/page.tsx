@@ -24,10 +24,14 @@ import {
 } from "@/types/collection";
 import {
   appendCollectionSessionSegment,
+  CLOUD_STORAGE_PRUNE_THRESHOLD_BYTES,
+  computeCloudStorageBytes,
   createCollection,
   createCollectionSession,
   deleteCollection,
   deleteCollectionSession,
+  formatStorageMB,
+  pruneOldCloudFootage,
   subscribeCollections,
   subscribeCollectionSessions,
   syncPendingLocalVideos,
@@ -128,10 +132,13 @@ export default function CollectionsPage() {
   }, [user]);
 
   // Automatically upload any offline-recorded local videos to Vercel Blob
-  // whenever sessions change or the device regains connectivity
+  // and auto-prune oldest cloud footage once total storage exceeds 800 MB
   useEffect(() => {
     if (!user || sessions.length === 0) return;
     void syncPendingLocalVideos(user.uid, sessions);
+    if (computeCloudStorageBytes(sessions) > CLOUD_STORAGE_PRUNE_THRESHOLD_BYTES) {
+      void pruneOldCloudFootage(user.uid, sessions);
+    }
 
     const onOnline = () => {
       void syncPendingLocalVideos(user.uid, sessions);
@@ -139,6 +146,11 @@ export default function CollectionsPage() {
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
   }, [user, sessions]);
+
+  const cloudStorageBytes = useMemo(
+    () => computeCloudStorageBytes(sessions),
+    [sessions]
+  );
 
   const activeCollection = collections[activeIndex] || collections[0] || null;
 
@@ -231,12 +243,13 @@ export default function CollectionsPage() {
   }) => {
     if (!user || !activeCollection) return;
     const todayStr = toLocalDateString();
-    await createCollectionSession(user.uid, {
+    const created = await createCollectionSession(user.uid, {
       collectionId: activeCollection.id,
       date: todayStr,
       ...payload,
     });
     setSelectedDate(todayStr);
+    void pruneOldCloudFootage(user.uid, [created, ...sessions], created.id);
   };
 
   const handleSessionAppended = async (
@@ -244,9 +257,15 @@ export default function CollectionsPage() {
     segment: Omit<CollectionVideoSegment, "createdAt">
   ) => {
     if (!user) return;
-    await appendCollectionSessionSegment(user.uid, targetSession, segment);
+    const updated = await appendCollectionSessionSegment(
+      user.uid,
+      targetSession,
+      segment
+    );
     setSelectedDate(targetSession.date);
     setResumeTargetSessionId(null);
+    const nextList = sessions.map((s) => (s.id === updated.id ? updated : s));
+    void pruneOldCloudFootage(user.uid, nextList, updated.id);
   };
 
   const handleResumeSession = (session: CollectionSession) => {
@@ -628,7 +647,8 @@ export default function CollectionsPage() {
                 </div>
 
                 <span className="text-[11px] font-mono text-[#a8a8a8]">
-                  max {activeCollection.maxDailyHours}h
+                  max {activeCollection.maxDailyHours}h ·{" "}
+                  {formatStorageMB(cloudStorageBytes)} / 800 MB
                 </span>
               </div>
 
