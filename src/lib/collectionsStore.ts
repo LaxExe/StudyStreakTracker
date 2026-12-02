@@ -33,6 +33,29 @@ function localSessionsKey(uid: string) {
 
 const LOCAL_COLLECTIONS_EVENT = "leaflog_local_collections_change";
 const inFlightVideoUploads = new Set<string>();
+let isPruningCloudFootage = false;
+
+export const CLOUD_STORAGE_PRUNE_THRESHOLD_BYTES = 800 * 1024 * 1024; // 800 MB auto-prune trigger
+export const CLOUD_STORAGE_TARGET_BYTES = 750 * 1024 * 1024; // prune down to 750 MB for headroom
+
+export function computeCloudStorageBytes(sessions: CollectionSession[]): number {
+  let total = 0;
+  for (const session of sessions) {
+    const segments = getSessionSegments(session);
+    for (const seg of segments) {
+      if (seg.videoUrl && seg.sizeBytes > 0) {
+        total += seg.sizeBytes;
+      }
+    }
+  }
+  return total;
+}
+
+export function formatStorageMB(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb < 0.1 && bytes > 0) return "0.1 MB";
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
 
 function notifyLocalCollectionsChange(key: string) {
   if (typeof window !== "undefined") {
@@ -546,6 +569,120 @@ export async function syncPendingLocalVideos(
       inFlightVideoUploads.delete(session.id);
     }
   }
+}
+
+/**
+ * Automatically deletes the oldest cloud video footage once total cloud storage
+ * exceeds 800 MB, bringing usage back down to ~750 MB.
+ * Only video files are removed — session hours, breaks, calendar cells, and plant
+ * growth remain 100% intact.
+ */
+export async function pruneOldCloudFootage(
+  uid: string,
+  sessions: CollectionSession[],
+  protectSessionId?: string
+): Promise<number> {
+  if (isPruningCloudFootage) return 0;
+  let totalBytes = computeCloudStorageBytes(sessions);
+  if (totalBytes <= CLOUD_STORAGE_PRUNE_THRESHOLD_BYTES) return 0;
+
+  isPruningCloudFootage = true;
+  let prunedSessions = 0;
+
+  try {
+    const candidates = sessions
+      .filter(
+        (s) =>
+          s.id !== protectSessionId &&
+          getSessionSegments(s).some((seg) => Boolean(seg.videoUrl))
+      )
+      .sort((a, b) => a.createdAt - b.createdAt);
+
+    for (const session of candidates) {
+      if (totalBytes <= CLOUD_STORAGE_TARGET_BYTES) break;
+
+      const prevSegments = getSessionSegments(session);
+      const freedBytes = prevSegments.reduce(
+        (acc, seg) => acc + (seg.videoUrl ? seg.sizeBytes || 0 : 0),
+        0
+      );
+
+      const remoteUrls = new Set<string>();
+      const localKeys = new Set<string>();
+      if (session.videoUrl) remoteUrls.add(session.videoUrl);
+      if (session.localBlobKey) localKeys.add(session.localBlobKey);
+      for (const seg of prevSegments) {
+        if (seg.videoUrl) remoteUrls.add(seg.videoUrl);
+        if (seg.localBlobKey) localKeys.add(seg.localBlobKey);
+      }
+
+      for (const url of remoteUrls) {
+        if (url.includes("vercel-storage.com")) {
+          try {
+            await fetch("/api/collections/delete-video", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url }),
+            });
+          } catch {
+            // best-effort blob cleanup
+          }
+        }
+      }
+
+      for (const key of localKeys) {
+        await deleteLocalVideo(key);
+      }
+
+      const clearedSegments: CollectionVideoSegment[] = prevSegments.map(
+        (seg) => ({
+          ...seg,
+          videoUrl: "",
+          localBlobKey: "",
+          sizeBytes: 0,
+        })
+      );
+
+      if (isFirebaseConfigured) {
+        await updateDoc(
+          doc(db, "users", uid, "collectionSessions", session.id),
+          {
+            videoUrl: "",
+            localBlobKey: "",
+            sizeBytes: 0,
+            segments: clearedSegments,
+          }
+        );
+      } else {
+        const existing = await loadCollectionSessions(uid);
+        const key = localSessionsKey(uid);
+        localStorage.setItem(
+          key,
+          JSON.stringify(
+            existing.map((s) =>
+              s.id === session.id
+                ? {
+                    ...s,
+                    videoUrl: "",
+                    localBlobKey: "",
+                    sizeBytes: 0,
+                    segments: clearedSegments,
+                  }
+                : s
+            )
+          )
+        );
+        notifyLocalCollectionsChange(key);
+      }
+
+      totalBytes = Math.max(0, totalBytes - freedBytes);
+      prunedSessions += 1;
+    }
+  } finally {
+    isPruningCloudFootage = false;
+  }
+
+  return prunedSessions;
 }
 
 export async function deleteCollectionSession(
